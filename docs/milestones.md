@@ -16,7 +16,7 @@ svc   core  logger gateway UI  search hardening
 **Goal:** Soloist runs as a reliable service; repo is set up the secure way from commit 1.
 
 Deliverables
-- `deploy/systemd/soloist.service` (fixed `--ws 127.0.0.1:9090`, `RestartPreventExitStatus=10`, sandboxing from `security.md` §6)
+- `deploy/systemd/soloist.service` (fixed `--ws 127.0.0.1:9090`, `RestartPreventExitStatus=1 10`, API key via `setup-api-key`, sandboxing from `security.md` §6)
 - Soloist download/verify routine documented and hash log started
 - Repo scaffold: `cmd/`, `internal/`, `web/`, `docs/`, `Makefile`, `.editorconfig`, `AGENTS.md` (from `agents.md`)
 - CI skeleton: build, `go vet`, `staticcheck`, `govulncheck`, `gitleaks`, `osv-scanner`; Renovate config

@@ -26,8 +26,11 @@ make e2e          # Playwright against a fake Soloist
 make lint         # gofumpt check, go vet, staticcheck, golangci-lint, eslint, svelte-check, prettier
 make sec          # govulncheck, gosec, osv-scanner, semgrep, trivy fs, gitleaks, bun audit
 make deps-update  # see docs/dependencies_and_plugins.md
+make tools        # install pinned dev tools from tools/versions.env (also used by CI)
 make fake-soloist # start the fake Soloist WS for local work without Spotify
 ```
+`make dev`, `e2e` and `fake-soloist` (and the web parts of `lint`/`test`/`sec`) are added with M1/M4;
+until then the Makefile only has the Go targets. `make test` needs gcc (`-race` requires cgo).
 A change is **not done** until `make lint test sec` passes.
 
 ## Repository map
@@ -46,8 +49,10 @@ internal/webapi/      Spotify Web API (PKCE)
 internal/intent/      text → command grammar
 internal/health/      Soloist health & build expiry
 web/                  Svelte dashboard
-deploy/systemd/       user units
+deploy/systemd/       user units (installed by symlink into ~/.config/systemd/user/)
 docs/                 architecture, security, ui, milestones, dependencies
+tools/versions.env    pinned dev-tool versions (Renovate regex manager)
+.github/workflows/    CI (actions pinned by SHA, permissions: {} at top)
 ```
 
 ## Hard rules (never break these)
@@ -80,6 +85,10 @@ Keep code as small as it can be, but these hard rules and `docs/security.md` cou
 - Position: `position_ms + (now − timestamp_ms) × speed`.
 - Exit code `10` = expired build (90-day lifetime). Exit `1` = bad args / data dir locked.
 - Port `0` → read `ws.port` / `ws.addr` from the data dir; files vanish on shutdown.
+- The API key is stored with `soloist setup-api-key` (reads stdin, needs Soloist stopped: data dir lock). **Never** put `-k`/`--api-key` in a unit or script: argv shows in `ps` and `systemctl status`. When inspecting the process, redact argv or use `systemctl --user show soloist -p ActiveState,ExecMainStatus`.
+- `soloist ctl -w` takes `<addr>:<port>`, not just an address (e.g. `soloist ctl -w 127.0.0.1:9090 now --json`).
+- The release tarball contains `soloist`, `CHANGELOG.md`, `THIRD_PARTY_LICENSES.txt`; log hashes of the tarball and binary in `~/.local/share/soloist-hub/soloist-hashes.log` (`<date> <version>+<build> <sha256> <file>`).
+- Soloist's Spotify Connect (zeroconf) port listens on `0.0.0.0` at a random port; that is expected (upstream #4), unlike the WS.
 
 ## Commit & PR
 - Conventional Commits (`feat(api): …`, `fix(logger): …`, `sec(auth): …`, `docs: …`). The user runs the commits; see "Git: the user commits, never the agent".

@@ -5,15 +5,15 @@ Description=Spotify Soloist (Connect receiver, WebSocket API on loopback only)
 After=pipewire.service
 
 [Service]
-# TODO(agent): Soloist >= 1.4 has `soloist setup-api-key` (stores the key, no -k needed), which
-# would close residual risk R2 (key visible in ps). Switch to it? Needs data dir at 0700 first.
-EnvironmentFile=%h/.config/soloist/soloist.env
+# API key: stored once with `soloist setup-api-key` (data dir 0700), never passed as -k, so it
+# can't show up in ps or `systemctl status`. Device name = hostname (%H).
 # Never bind the WS anywhere but 127.0.0.1 (AGENTS.md hard rule 1).
-ExecStart=%h/.local/bin/soloist -n "Morgan Fedora" -k ${SOLOIST_API_KEY} -w 127.0.0.1:9090
+ExecStart=%h/.local/bin/soloist -n %H -w 127.0.0.1:9090
 Restart=on-failure
 RestartSec=5
-# Exit 10 = expired build (90-day lifetime): stop and alert instead of restart-looping.
-RestartPreventExitStatus=10
+# Don't restart on exits a retry can't fix: 10 = expired build (90-day lifetime),
+# 1 = bad args / data dir locked. Without this, RestartSec=5 never trips the start limit.
+RestartPreventExitStatus=1 10
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes

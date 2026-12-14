@@ -104,10 +104,9 @@ tar -xzf soloist_release_x86_64.tar.gz && file soloist   # ELF 64-bit x86-64
 ### Sandboxed user unit (`deploy/systemd/soloist.service`)
 ```ini
 [Service]
-ExecStart=%h/.local/bin/soloist -n "Morgan Fedora" -k ${SOLOIST_API_KEY} -w 127.0.0.1:9090
-EnvironmentFile=%h/.config/soloist/soloist.env      # 0600
+ExecStart=%h/.local/bin/soloist -n %H -w 127.0.0.1:9090   # no -k: key stored via setup-api-key
 Restart=on-failure
-RestartPreventExitStatus=10                          # expired build: stop, alert instead of loop
+RestartPreventExitStatus=1 10                        # 10 expired build, 1 bad args/locked: stop, don't loop
 UMask=0077                                           # data/cache files 0600, dirs 0700
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -121,10 +120,17 @@ SystemCallArchitectures=native
 ```
 (User units support fewer sandbox options than system units; verify with `systemd-analyze --user security soloist`.)
 
+Store the API key once (Soloist ≥ 1.4; it reads stdin without echo and needs the data dir unlocked):
+```bash
+chmod 700 ~/.local/share/soloist
+systemctl --user stop soloist && soloist setup-api-key && systemctl --user start soloist
+```
+Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (process list).
+
 **Stronger option for shared machines:** run Soloist as a dedicated system user (`soloist`) via a system unit, so other local users' browsers/processes can still reach loopback but not its data dir; combine with `IPAddressDeny=any` + `IPAddressAllow=` only if you can enumerate Spotify endpoints (usually impractical) — otherwise accept R1.
 
 ## 7. Secrets handling
-- Soloist API key: `~/.config/soloist/soloist.env` (`0600`), or `systemd-creds encrypt` + `LoadCredentialEncrypted=` where supported. Never in shell history (`read -rs`), never in git, never in logs/issue reports.
+- Soloist API key: stored by `soloist setup-api-key` inside Soloist's data dir (`~/.local/share/soloist`, `0700`). Never as `-k` (visible in `ps`/`systemctl status`), never in shell history, never in git (`.env` is gitignored), never in logs/issue reports.
 - Web API client secret: not needed (PKCE). Refresh token: encrypted in `kv`.
 - Hub signing/CA keys: `~/.local/share/soloist-hub/tls/` `0700`/`0600`.
 - `gitleaks` runs pre-commit and in CI.
@@ -142,7 +148,7 @@ See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `
 | ID | Risk | Why accepted / mitigation |
 |---|---|---|
 | R1 | Any local process or browser page can drive Soloist's WS directly, bypassing the hub | Upstream design; single-user laptop assumption; separate-user deployment for shared hosts; watch upstream for an auth option |
-| R2 | Soloist API key visible in process args (`ps`) | Upstream issue #24; single-user host |
+| R2 | ~~Soloist API key visible in process args (`ps`)~~ | **Mitigated** (2026-12-14): key stored with `setup-api-key` (Soloist ≥ 1.4), unit passes no `-k`. Remaining: key readable by the owner's own processes in the data dir |
 | R3 | No cryptographic verification of Soloist downloads | Upstream issue #31; TOFU hash log + scanning + sandbox |
 | R4 | Soloist crash reporter sends data to Spotify, cannot be disabled | Upstream issue #34; documented |
 | R5 | Spotify can change/withdraw the API or expire builds | Health checks, exit-code-10 handling, pin docs to version |

@@ -186,4 +186,4 @@ POST /intent ─► parse(play, "lofi beats") ─► webapi.Search ─► pick t
 - No search, no playlist editing, `add_to_queue` tracks only → Web API fills the gap.
 - `command_result` ≠ state applied → confirm via events.
 - Builds expire after 90 days (exit 10) → health + alerting.
-- API key only via CLI flag (visible in `ps`, upstream issue #24) → single-user host assumption, documented residual risk.
+- API key: stored with `soloist setup-api-key` (Soloist ≥ 1.4); never pass `-k` (visible in `ps` and `systemctl status`).
