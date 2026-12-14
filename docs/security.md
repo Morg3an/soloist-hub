@@ -130,7 +130,7 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 **Stronger option for shared machines:** run Soloist as a dedicated system user (`soloist`) via a system unit, so other local users' browsers/processes can still reach loopback but not its data dir; combine with `IPAddressDeny=any` + `IPAddressAllow=` only if you can enumerate Spotify endpoints (usually impractical) — otherwise accept R1.
 
 ## 7. Secrets handling
-- Soloist API key: stored by `soloist setup-api-key` inside Soloist's data dir (`~/.local/share/soloist`, `0700`). Never as `-k` (visible in `ps`/`systemctl status`), never in shell history, never in git (`.env` is gitignored), never in logs/issue reports.
+- Soloist API key: stored by `soloist setup-api-key` at `~/.local/share/soloist/credentials/api_key` (Soloist writes it `0644`; `chmod 600` it — the `0700` data dir is what keeps other users out). Never as `-k` (visible in `ps`/`systemctl status`), never in shell history, never in git (`.env` is gitignored), never in logs/issue reports.
 - Web API client secret: not needed (PKCE). Refresh token: encrypted in `kv`.
 - Hub signing/CA keys: `~/.local/share/soloist-hub/tls/` `0700`/`0600`.
 - `gitleaks` runs pre-commit and in CI.

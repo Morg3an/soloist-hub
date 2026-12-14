@@ -76,16 +76,21 @@ Keep code as small as it can be, but these hard rules and `docs/security.md` cou
 - JSON from Soloist: decode into typed structs with `DisallowUnknownFields` **off** (Spotify may add fields) but validate required ones.
 - Time: inject a clock (`internal/clock`) — never call `time.Now()` directly in logger/state/ratelimit; use `testing/synctest` where helpful.
 - Frontend: Svelte 5 runes, TypeScript strict, no `{@html}` with untrusted data, no inline scripts/styles that would need CSP relaxations, design tokens from `web/src/lib/tokens.css`.
-- Tests: table-driven; fixtures for Soloist events live in `internal/upstream/fixtures/*.jsonl` (recorded with `soloist ctl trace`, then **scrubbed** of device names/user data).
+- Tests: table-driven; fixtures for Soloist events live in `internal/upstream/fixtures/*.jsonl` (recorded with `soloist ctl trace`, then **scrubbed** of device names/user data with `go run internal/upstream/fixtures/scrub.go < trace > fixtures/NAME.jsonl`; review before committing). `TestDecodeFixtures` fails if a known event type has no fixture. Fake server for tests: `internal/upstream/fakesoloist`.
 
 ## Soloist facts agents get wrong
 - `command_result` means *dispatched*, not *applied* — confirm via state events.
 - `add_to_queue` accepts **track URIs only**; there is **no search** and no playlist editing in Soloist (use `internal/webapi`).
 - `queue_changed` broadcasts ≤ 10 entries; use `get_queue` (limit up to 80) for more.
+- Every client frame is `{"type":"command","command":"…", …args}`. Errors arrive as an `error` event (singular) to the sender only and don't close the connection.
+- On connect the first frame is always `auth_state` (+ `playback_state` if logged in). `get_state`/`get_queue` need a logged-in session; `get_auth_state` doesn't.
+- Repeat is two commands: off = `set_repeat_track false` then `set_repeat_context false`; context = track false then context true; track = context false then track true.
+- Track album/artists are nested: `decorations.parent.entity`, `decorations.creators[].entity`. `content_ratings` is a string array (e.g. `"explicit"`).
+- Fedora's Go has `GOTOOLCHAIN=local`; the Makefile exports `GOTOOLCHAIN=auto` so `go.mod`'s toolchain is used. Outside make: `GOTOOLCHAIN=auto go …`.
 - Position: `position_ms + (now − timestamp_ms) × speed`.
 - Exit code `10` = expired build (90-day lifetime). Exit `1` = bad args / data dir locked.
 - Port `0` → read `ws.port` / `ws.addr` from the data dir; files vanish on shutdown.
-- The API key is stored with `soloist setup-api-key` (reads stdin, needs Soloist stopped: data dir lock). **Never** put `-k`/`--api-key` in a unit or script: argv shows in `ps` and `systemctl status`. When inspecting the process, redact argv or use `systemctl --user show soloist -p ActiveState,ExecMainStatus`.
+- The API key is stored with `soloist setup-api-key` in `<data-dir>/credentials/api_key` (reads stdin, needs Soloist stopped: data dir lock). **Never** put `-k`/`--api-key` in a unit or script: argv shows in `ps` and `systemctl status`. When inspecting the process, redact argv or use `systemctl --user show soloist -p ActiveState,ExecMainStatus`.
 - `soloist ctl -w` takes `<addr>:<port>`, not just an address (e.g. `soloist ctl -w 127.0.0.1:9090 now --json`).
 - The release tarball contains `soloist`, `CHANGELOG.md`, `THIRD_PARTY_LICENSES.txt`; log hashes of the tarball and binary in `~/.local/share/soloist-hub/soloist-hashes.log` (`<date> <version>+<build> <sha256> <file>`).
 - Soloist's Spotify Connect (zeroconf) port listens on `0.0.0.0` at a random port; that is expected (upstream #4), unlike the WS.

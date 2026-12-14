@@ -62,8 +62,10 @@ docs/                       these documents
 ### 3.1 Upstream client (`internal/upstream`)
 - Connects to `ws://127.0.0.1:<port>`. Port comes from config (fixed, recommended `9090`), falling back to reading `ws.port` / `ws.addr` from Soloist's data dir (`~/.local/share/soloist` or `$STATE_DIRECTORY`).
 - **Single connection**, reconnect with exponential backoff + jitter (250 ms → 30 s cap).
-- After every (re)connect: expect `auth_state`, then send `get_state` and `get_queue` (limit 80) to resync — never trust cached state across a reconnect.
-- Read limit on frames (e.g. 1 MiB) and strict JSON decoding into typed structs; unknown event types are counted and logged at debug, not fatal.
+- After every (re)connect: the first frame must be `auth_state` (anything else drops the connection). On every `auth_state` with `logged_in: true` send `get_state` and `get_queue` (limit 80) to resync; while logged out these would only return an `error` event, so the hub waits for login. Never trust cached state across a reconnect: `state` resets on `Connected`/`Disconnected`.
+- Discovery: a configured `addr:port`, or `ws.addr`/`ws.port` re-read from the data dir before every dial (port 0 changes on restart). Only loopback IP literals are accepted, from either source.
+- Read limit 1 MiB per frame (oversized → reconnect). Typed decoding with required-field and range checks (status enum, volume 0–100, speed ≥ 0); unknown fields ignored. Unknown event types and invalid frames are counted (`Unknown()`, `Invalid()`) and skipped, not fatal.
+- Wire format (official WebSocket API reference): client frames are `{"type":"command","command":…, <args>}`; failures come back as `{"type":"error","message":…}` to the sender only and never close the connection. `get_queue` `limit` 0 = all entries.
 - **Command correlation caveat:** Soloist's `command_result` carries only the command name (no request id) and means "dispatched", not "applied". The hub therefore:
   - serialises outbound control commands through one goroutine,
   - treats `command_result` as an ack, and
@@ -71,7 +73,7 @@ docs/                       these documents
 
 ### 3.2 Event bus (`internal/bus`)
 - Typed events (`TrackChanged`, `PlaybackChanged`, `PositionSync`, `QueueChanged`, `VolumeChanged`, `DeviceChanged`, `ContextChanged`, `OptionsChanged`, `AuthState`, `UpstreamUp/Down`).
-- Each subscriber has a bounded channel; slow subscribers are dropped (SSE clients reconnect and get a fresh snapshot). The logger subscriber is never dropped — it uses a larger buffer and blocks the bus only as a last resort, with a metric.
+- Generic `bus.Bus[T]`; each subscriber has a bounded channel and a policy. `Drop`: a full subscriber is closed and removed (SSE clients reconnect and get a fresh snapshot; counted in `Dropped()`). `Block`: Publish waits (state, logger; counted in `Blocked()`).
 
 ### 3.3 State model (`internal/state`)
 - Holds the latest `playback_state` snapshot, patched by incremental events.
