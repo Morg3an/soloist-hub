@@ -1,6 +1,12 @@
 include tools/versions.env
 
 GO ?= go
+# Fedora's Go defaults to GOTOOLCHAIN=local; let go.mod's toolchain line fetch the pinned,
+# checksum-verified compiler (docs/dependencies_and_plugins.md §1), and put that go first on
+# PATH: analysers (govulncheck) call `go` themselves and fail on an older one. Also
+# GOPATH/bin, where `make tools` installs.
+export GOTOOLCHAIN ?= auto
+export PATH := $(shell GOTOOLCHAIN=auto $(GO) env GOROOT)/bin:$(shell $(GO) env GOPATH)/bin:$(PATH)
 
 .PHONY: build test lint sec tools deps-update
 
