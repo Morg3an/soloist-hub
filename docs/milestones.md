@@ -61,7 +61,7 @@ Exit criteria
 
 ---
 
-## M3 — Authenticated gateway (≈ 2 weeks) ★ core security milestone
+## M3 — Authenticated gateway (≈ 2 weeks), core security milestone
 
 **Goal:** safe remote control.
 
@@ -70,7 +70,7 @@ Deliverables
 - Tokens + scopes + `token create|list|revoke`; pairing codes; session cookies + CSRF
 - Command allowlist, scope mapping, volume ceiling, rate limits, audit log
 - Endpoints: `health`, `status`, `state`, `queue`, `events` (SSE), `commands`, `history`, `stats/*`, `admin/*`
-- `soloist-hub.service` user unit
+- `soloist-hub.service` user unit (already added in M2 for the logger; M3 adds the HTTPS listener to it)
 - Security test suite: 401/403/429 per endpoint, CSRF rejection, Origin rejection, DNS-rebinding (bad Host), cookie flags, rate-limit behaviour, audit entries written
 - `security.md` reviewed against the implementation
 

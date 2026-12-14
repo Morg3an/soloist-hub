@@ -85,23 +85,27 @@ Sessioniser turns the event stream into *plays*:
 
 | Rule | Value (configurable) |
 |------|------|
-| A play starts | on `track_changed` (or `playing` after idle) |
-| Listened time | sum of wall-clock while `speed > 0`, corrected by `position_sync` |
-| Counts as **play** | listened ≥ 30 s **or** ≥ 50 % of `duration_ms` |
-| Counts as **skip** | ended by `skip_next` / track change before the play threshold |
-| Seek | recorded; listened time is not double-counted |
-| Source | `context` / `queue` / `autoplay` from queue entry `source` |
+| A play starts | on `track_changed`, or a `playback_state` with an item when none is open |
+| Listened time | wall-clock × `speed` between position anchors (`position_sync`, `playback_state`); the jump of a seek never counts, re-listening after a seek back does |
+| Counts as **play** (`completed`) | listened ≥ 30 s **or** ≥ 50 % of `duration_ms` |
+| Counts as **skip** | another track started before the play threshold, and the session was seen from its start (≤ 5 s); a track joined mid-way is never a skip |
+| Seek | reported position > 2 s off the expected one; counted in `plays.seeks` |
+| Repeat-one | a jump to < 5 s from ≥ 90 % of the track ends the play and starts a new one |
+| Upstream drop | the session is suspended; if the same track is playing on resync it continues (position gained while disconnected counts as listened), otherwise it ends at the disconnect time |
+| Phantom | a session with < 1 s listened that isn't a skip is dropped (e.g. Soloist restoring a paused session after a restart) |
+| Shutdown | the open session is saved |
+| Source | `context` / `queue` / `autoplay`, from the matching entry in the last `queue_changed` seen *before* the track changed (Soloist sends the new queue after `track_changed`); `''` if unknown |
 
 Also persists track metadata (name, creators, album, cover URLs, duration, explicit) once per URI.
 
 ### 3.5 Store (`internal/store`)
-SQLite (pure Go, `modernc.org/sqlite`), WAL mode, `foreign_keys=ON`, migrations embedded as SQL files.
+SQLite (pure Go, `modernc.org/sqlite`), WAL mode, `foreign_keys=ON`, `STRICT` tables, times as Unix ms. Migrations are embedded `migrations/NNNN_name.sql` files applied in order in one transaction each, tracked in `PRAGMA user_version`; a database newer than the binary is refused. The file is created `0600` in a `0700` dir. `data purge` deletes plays and tracks, then `VACUUM`s so the rows don't linger in free pages.
 
 ```sql
 tracks      (uri PK, entity_type, name, album_uri, album_name, creators_json, cover_json,
              duration_ms, explicit, first_seen_at, last_seen_at)
 plays       (id PK, track_uri FK, started_at, ended_at, listened_ms, completed BOOL,
-             skipped BOOL, source, context_uri, device_name)
+             skipped BOOL, seeks, source, context_uri, device_name)
 tokens      (id PK, name, hash UNIQUE, scopes, created_at, last_used_at, expires_at, revoked_at)
 sessions    (id PK, token_id FK, hash UNIQUE, csrf_hash, created_at, expires_at, ua, ip)
 audit_log   (id PK, at, actor, actor_kind, action, target, args_json, result, ip)

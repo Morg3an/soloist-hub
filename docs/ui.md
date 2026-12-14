@@ -56,15 +56,16 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 ```
 ┌──────────┬─────────────────────────────────────────┬──────────────┐
 │ Sidebar  │  Main view                              │ Right panel  │
-│ ● Stage  │                                         │ Up next      │
-│ ☰ Queue  │   (Now Playing / Stats / History …)     │ (queue, 10)  │
-│ ▤ Stats  │                                         │              │
-│ ⟲ History│                                         │ Live events  │
-│ ⌂ Device │                                         │ (mini trace) │
-│ 🔒 Access│                                         │              │
-│ ⚙ Settings                                         │              │
+│ Stage    │                                         │ Up next      │
+│ Queue    │   (Now Playing / Stats / History …)     │ (queue, 10)  │
+│ Stats    │                                         │              │
+│ History  │                                         │ Live events  │
+│ Device   │                                         │ (mini trace) │
+│ Access   │                                         │              │
+│ Settings │                                         │              │
 ├──────────┴─────────────────────────────────────────┴──────────────┤
-│ Player bar: cover · title/artist · ⏮ ⏯ ⏭ · progress · 🔀 🔁 · 🔊 · device ●│
+│ Player bar: cover · title/artist · prev/play/next · progress ·     │
+│             shuffle · repeat · volume · device status              │
 └────────────────────────────────────────────────────────────────────┘
 ```
 

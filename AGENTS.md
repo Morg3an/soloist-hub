@@ -40,7 +40,7 @@ internal/upstream/    Soloist WS client (+ fakesoloist/ test server, fixtures/)
 internal/bus/         typed pub/sub
 internal/state/       snapshot + position interpolation
 internal/logger/      play sessioniser
-internal/store/       SQLite + migrations/*.sql
+internal/store/       SQLite + migrations/NNNN_name.sql (PRAGMA user_version)
 internal/auth/        tokens, sessions, CSRF, mTLS identity
 internal/ratelimit/   token buckets
 internal/audit/       audit writer
@@ -57,7 +57,7 @@ tools/versions.env    pinned dev-tool versions (Renovate regex manager)
 
 ## Hard rules (never break these)
 1. **Never** make Soloist's WebSocket reachable beyond `127.0.0.1`, and never add a code path that proxies raw frames from clients to Soloist. Clients send *allowlisted commands*; the hub constructs the frame.
-2. **Never** log, print, return in errors, or commit: Soloist API keys (`spak_…`), hub tokens (`shub_…`), cookies, CSRF tokens, OAuth codes/refresh tokens. Use the redaction helpers in `internal/logx`.
+2. **Never** log, print, return in errors, or commit: Soloist API keys (`spak_…`), hub tokens (`shub_…`), cookies, CSRF tokens, OAuth codes/refresh tokens. Use the redaction helpers in `internal/logx` (created with the first secret-handling code in M3; until then no secret reaches a log, so there is nothing to redact).
 3. Every new endpoint needs: scope check, rate-limit class, audit entry, and tests for 401/403/429.
 4. Every new Soloist command mapping must be added to the allowlist table in `internal/api/commands.go` **and** `docs/architecture.md` §3.6.
 5. **No new dependency** without: justification in the PR, entry in `docs/dependencies_and_plugins.md`, and a clean `make sec`. Prefer the standard library.
