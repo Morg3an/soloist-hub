@@ -45,9 +45,6 @@ func New(c clock.Clock) *State {
 // Snapshot returns the latest snapshot.
 func (s *State) Snapshot() Snapshot { return *s.cur.Load() }
 
-// PositionMs is the interpolated playback position right now.
-func (s *State) PositionMs() int64 { return s.Snapshot().PositionAt(s.clock.Now()) }
-
 // Run applies events until events is closed or ctx is done.
 func (s *State) Run(ctx context.Context, events <-chan upstream.Event) {
 	for {
@@ -105,11 +102,7 @@ func apply(sn Snapshot, ev upstream.Event, now time.Time) Snapshot {
 // PositionAt interpolates: position_ms + (now − timestamp_ms) × speed, clamped to
 // [0, duration] when the duration is known.
 func (sn Snapshot) PositionAt(now time.Time) int64 {
-	p := sn.Position
-	pos := p.PositionMs
-	if p.Speed > 0 && p.TimestampMs > 0 {
-		pos += int64(float64(max(now.UnixMilli()-p.TimestampMs, 0)) * p.Speed)
-	}
+	pos := sn.Position.At(now)
 	if d := sn.Item.Decorations.Playback.DurationMs; d > 0 && pos > d {
 		pos = d
 	}

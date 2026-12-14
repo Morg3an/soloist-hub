@@ -130,8 +130,8 @@ func TestRun(t *testing.T) {
 	ch <- upstream.PositionSync{Position: upstream.Position{PositionMs: 100, TimestampMs: t0.UnixMilli(), Speed: 1}}
 	close(ch)
 	s.Run(context.Background(), ch)
-	if !s.Snapshot().Connected || s.PositionMs() != 1100 {
-		t.Fatalf("snapshot %+v, position %d", s.Snapshot(), s.PositionMs())
+	if sn := s.Snapshot(); !sn.Connected || sn.PositionAt(t0.Add(time.Second)) != 1100 {
+		t.Fatalf("snapshot %+v", sn)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Event is anything the upstream client publishes: decoded Soloist events plus
@@ -53,6 +54,15 @@ type Position struct {
 	PositionMs  int64   `json:"position_ms"`
 	TimestampMs int64   `json:"timestamp_ms"`
 	Speed       float64 `json:"speed"`
+}
+
+// At is the position at now: position_ms + (now − timestamp_ms) × speed. Without a timestamp
+// or while not advancing it is position_ms.
+func (p Position) At(now time.Time) int64 {
+	if p.Speed <= 0 || p.TimestampMs <= 0 {
+		return p.PositionMs
+	}
+	return p.PositionMs + int64(float64(max(now.UnixMilli()-p.TimestampMs, 0))*p.Speed)
 }
 
 type Options struct {
