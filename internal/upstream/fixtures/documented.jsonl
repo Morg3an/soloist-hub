@@ -1,0 +1,7 @@
+{"type":"volume_changed","volume":42}
+{"type":"device_changed","is_active":true,"device_name":"Test Speaker"}
+{"type":"context_changed","context":{"uri":"spotify:playlist:fixture1","entity_type":"playlist","decorations":{"identity":{"name":"Name 1"}}}}
+{"type":"options_changed","options":{"shuffle":false,"repeat":"off","playback_speed":1.0,"modes":{}}}
+{"type":"command_result","command":"pause"}
+{"type":"error","message":"command requires authentication"}
+{"type":"auth_state","logged_in":false,"is_active":false,"device_name":"Test Speaker"}
