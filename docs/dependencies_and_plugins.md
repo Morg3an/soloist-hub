@@ -8,7 +8,7 @@ verified, scanned update pipeline, never by floating ranges.
 So this project does both:
 
 1. **Latest:** Renovate opens update PRs automatically for every dependency, toolchain and CI action; `make deps-update` bumps everything locally on demand.
-2. **Safe:** every version is pinned (go.sum, bun.lock, action SHAs), verified (Go checksum DB, lockfile integrity hashes), scanned (vuln + malware + secrets + SAST) and held for a short **cool-down** (3 days for npm, 1 day for Go) before auto-merge. Security fixes bypass the cool-down.
+2. **Safe:** every version is pinned (go.sum, bun.lock, action SHAs), verified (Go checksum DB, lockfile integrity hashes), scanned (vuln + malware + secrets + SAST) and held for a short **cool-down** (7 days for everything; semgrep's renovate rule requires ≥ 7) before auto-merge. Security fixes bypass the cool-down.
 
 Versions below were checked on **2026-12-14**; the lockfiles are the source of truth after that.
 
@@ -80,7 +80,7 @@ Commit `web/bun.lock` (Bun's text lockfile) and install in CI with `bun install 
 [install]
 exact = true                    # exact versions in package.json, no ^ ranges
 saveTextLockfile = true         # reviewable bun.lock diffs
-minimumReleaseAge = 259200      # seconds = 3 days cool-down against fresh malicious publishes
+minimumReleaseAge = 604800      # seconds = 7 days cool-down against fresh malicious publishes
                                 # (check the key against your Bun version's docs; needs a recent Bun)
 ```
 Bun **does not run dependency lifecycle scripts** (`postinstall` etc.) unless the package is listed in `trustedDependencies` in `package.json`. Keep that list empty by default and add entries only after review (e.g. nothing for Playwright — install its browsers explicitly with `bunx playwright install chromium`).
@@ -115,8 +115,10 @@ go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest
 go install mvdan.cc/gofumpt@latest
 pipx install semgrep zizmor
 bun add -g @socketsecurity/cli
-# golangci-lint, trivy, syft, grype, cosign: install from their official GitHub releases
-# and verify checksums/signatures (cosign verify-blob) before putting them on PATH.
+# golangci-lint, trivy, semgrep: ./tools/install-release-tools.sh (run by `make tools` and CI;
+# checksum-verified release archives, versions from tools/versions.env).
+# syft, grype, cosign (M6): install from their official GitHub releases and verify
+# checksums/signatures (cosign verify-blob) before putting them on PATH.
 ```
 Dev-tool versions are pinned in `tools/versions.env` and bumped by Renovate like everything else.
 
@@ -127,11 +129,12 @@ Dev-tool versions are pinned in `tools/versions.env` and bumped by Renovate like
 {
   "extends": ["config:best-practices", ":semanticCommits", "helpers:pinGitHubActionDigests"],
   "rangeStrategy": "pin",
+  "minimumReleaseAge": "7 days",
   "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
   "vulnerabilityAlerts": { "enabled": true, "minimumReleaseAge": null, "labels": ["security"] },
   "packageRules": [
-    { "matchManagers": ["npm"], "minimumReleaseAge": "3 days" },
-    { "matchManagers": ["gomod"], "minimumReleaseAge": "1 day", "postUpdateOptions": ["gomodTidy"] },
+    { "matchManagers": ["npm"], "minimumReleaseAge": "7 days" },
+    { "matchManagers": ["gomod"], "minimumReleaseAge": "7 days", "postUpdateOptions": ["gomodTidy"] },
     { "matchUpdateTypes": ["patch", "minor"], "matchCurrentVersion": "!/^0/", "automerge": true },
     { "matchUpdateTypes": ["major"], "automerge": false, "labels": ["major"] },
     { "matchManagers": ["github-actions"], "automerge": true }

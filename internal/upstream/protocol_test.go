@@ -1,7 +1,7 @@
 package upstream
 
 import (
-	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -11,21 +11,11 @@ import (
 
 func fixtureLines(t *testing.T, name string) [][]byte {
 	t.Helper()
-	f, err := os.Open(filepath.Join("fixtures", name))
+	data, err := os.ReadFile(filepath.Join("fixtures", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	var lines [][]byte
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		lines = append(lines, append([]byte(nil), sc.Bytes()...))
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return lines
+	return bytes.Split(bytes.TrimSpace(data), []byte("\n"))
 }
 
 func TestDecodeFixtures(t *testing.T) {

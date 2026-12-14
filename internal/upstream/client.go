@@ -3,10 +3,11 @@ package upstream
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
+	"math/big"
 	"net"
 	"net/netip"
 	"os"
@@ -76,7 +77,8 @@ func backoff(attempt int, minD, maxD time.Duration) time.Duration {
 	if attempt < 30 && minD<<attempt < maxD {
 		d = minD << attempt
 	}
-	return d/2 + rand.N(d/2+1) // #nosec G404 -- retry jitter, not a secret
+	j, _ := rand.Int(rand.Reader, big.NewInt(int64(d/2)+1)) // crypto/rand never fails (Go ≥ 1.24)
+	return d/2 + time.Duration(j.Int64())
 }
 
 // session runs one connection. connected reports whether it got as far as auth_state.

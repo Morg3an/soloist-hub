@@ -1,0 +1,8 @@
+version: "2"
+linters:
+  settings:
+    errcheck:
+      # Teardown of a connection/dir handle we're already done with: nothing to act on.
+      exclude-functions:
+        - (*github.com/coder/websocket.Conn).CloseNow
+        - (*os.Root).Close
