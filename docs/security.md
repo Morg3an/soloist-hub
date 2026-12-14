@@ -1,0 +1,158 @@
+# soloist-hub — Security
+
+Security is the reason this project exists: Soloist's WebSocket API ships with **no client
+authentication, authorization, TLS, Origin validation or CSRF protection**. soloist-hub is the
+layer that adds them. This document is the threat model and the control catalogue; every PR that
+touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be checked against it.
+
+## 1. Assets
+
+| Asset | Why it matters |
+|---|---|
+| Soloist API key (`spak_…`) | Tied to the owner's Premium account; leak = someone else runs Soloist as you |
+| Spotify Web API refresh token | Read/modify access to the account within granted scopes |
+| Hub tokens, session cookies, client certs | Control of playback; admin tokens can mint more tokens |
+| Listening history (hub.db) | Personal behavioural data |
+| Playback control | Volume abuse (hearing/equipment damage), annoyance, DoS |
+| Host integrity | Soloist is a closed-source binary from the internet |
+
+## 2. Actors
+
+- **Owner** (Morgan) — admin.
+- **Household guests** (≤ 4 others, Personal Access cap is 5 users) — scoped tokens.
+- **Malicious web page** in any browser on the host or LAN (CSRF / DNS-rebinding / port scanning).
+- **LAN attacker** (shared Wi-Fi, compromised IoT device).
+- **Local unprivileged process / other local user**.
+- **Supply-chain attacker** (malicious npm/Go package, compromised CI action, tampered Soloist download).
+
+## 3. Trust boundaries & STRIDE
+
+| Boundary | Threat | Control |
+|---|---|---|
+| Browser page → Soloist WS (`127.0.0.1:9090`) | **Spoofing/Tampering** – any page can `new WebSocket('ws://127.0.0.1:…')` | Soloist cannot be fixed; mitigate: fixed port is *not* a secret, so rely on (a) hub being the only documented client, (b) recommend running Soloist under a **separate user / network namespace** when on a shared machine (see §6), (c) note as residual risk R1 |
+| LAN → hub | Spoofing | TLS always; bearer tokens or session cookies; optional **mTLS** (required for `admin` scope over LAN) |
+| LAN → hub | Tampering / info disclosure | TLS 1.3 only, HSTS, no plaintext listener |
+| Browser → hub | CSRF | `SameSite=Strict` `HttpOnly` `Secure` cookies + double-submit CSRF token on unsafe methods + Origin/`Sec-Fetch-Site` check |
+| Browser → hub | DNS rebinding | `Host` header allowlist (`127.0.0.1`, `localhost`, configured LAN names/IPs) |
+| Browser → hub | XSS | Svelte auto-escaping, strict CSP (`default-src 'self'; img-src 'self' https://i.scdn.co; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`), no inline scripts, Trusted Types where supported |
+| Client → hub | Elevation | Scoped tokens; command allowlist; admin endpoints need `admin` scope (+ mTLS when not loopback) |
+| Client → hub | DoS / repudiation | Token-bucket rate limits per identity & command class; request size limits; audit log of every command, auth failure and admin action |
+| hub → Web API | Token theft | PKCE, `state` param, exact redirect URI, refresh token AES-GCM-encrypted at rest |
+| hub → disk | Info disclosure | Files `0600`, dirs `0700`; secrets via `systemd-creds`; hub.db has no secrets except encrypted ones |
+| Internet → Soloist binary | Tampering (no signatures, upstream issue #31) | Download only from developer.spotify.com, record SHA-256 per version (TOFU log), malware scan, sandboxed unit |
+
+## 4. Authentication & authorization design
+
+### Tokens
+- Format: `shub_` + 32 random bytes, base64url. Shown **once** at creation (`soloist-hub token create --name phone --scopes read,control`).
+- Stored as SHA-256 hash (high-entropy secret → fast hash is fine); compared in constant time.
+- Fields: scopes, optional expiry, `last_used_at`, revocation.
+
+### Scopes
+`read` · `control` · `volume` · `search` · `admin`. Default for new tokens: `read`.
+
+### Sessions (dashboard)
+- `POST /api/v1/session` with a token or a short-lived **pairing code** (6–8 chars, 5-minute TTL, single use, printed by `soloist-hub pair`).
+- Session cookie: `__Host-shub_session`, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute.
+- CSRF: separate random token returned in JSON, sent as `X-CSRF-Token`, stored hashed.
+
+### mTLS
+- `soloist-hub cert init` creates a private CA (ECDSA P-256 or Ed25519, 0600 key).
+- `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
+- Policy: `admin` scope over non-loopback requires a valid client cert.
+
+### Rate limits (defaults)
+| Class | Limit |
+|---|---|
+| Auth attempts per IP | 5 / min, exponential lockout |
+| `control` commands per identity | 30 / min, burst 5 |
+| `set_volume` | 60 / min (sliders), max step 20 per call unless `admin` |
+| `search` / `intent` | 20 / min |
+| SSE connections per identity | 4 |
+
+### Safety rails
+- Volume ceiling configurable (e.g. `max_volume = 80`) enforced in the hub regardless of scope.
+- Quiet hours: optional window where `volume` is capped lower and only `owner` tokens can raise it.
+
+## 5. Network exposure
+
+Default: **loopback only**. To use from a phone:
+
+1. Preferred: reach the host over **Tailscale/WireGuard**; bind the hub to the VPN interface.
+2. LAN: bind `0.0.0.0:8443`, open only in firewalld's `home`/`trusted` zone:
+   ```bash
+   sudo firewall-cmd --zone=home --add-port=8443/tcp --permanent && sudo firewall-cmd --reload
+   ```
+3. Never port-forward to the internet. Never bind Soloist's WS to anything but `127.0.0.1`.
+
+Soloist's own Spotify Connect mDNS port is random per start (upstream issue #4); allow `mdns` in the zone you trust, nothing else.
+
+## 6. Running Soloist safely (closed-source binary)
+
+### Download & verify (until Spotify ships signatures)
+```bash
+mkdir -p ~/soloist-dl/$(date +%F) && cd ~/soloist-dl/$(date +%F)
+# download soloist_release_x86_64.tar.gz from developer.spotify.com in the browser, then:
+sha256sum soloist_release_x86_64.tar.gz        # append "<date> <version>+<build> <sha256> <file>" to ~/.local/share/soloist-hub/soloist-hashes.log (0600)
+tar -tzf soloist_release_x86_64.tar.gz          # expect exactly: soloist, CHANGELOG.md, THIRD_PARTY_LICENSES.txt (v2.0.0)
+clamscan --infected soloist_release_x86_64.tar.gz
+tar -xzf soloist_release_x86_64.tar.gz && file soloist   # ELF 64-bit x86-64
+./soloist --version                                       # note build timestamp; log the binary's sha256 too
+```
+`soloist-hub doctor` re-checks: binary hash vs log, version, days to expiry.
+
+### Sandboxed user unit (`deploy/systemd/soloist.service`)
+```ini
+[Service]
+ExecStart=%h/.local/bin/soloist -n "Morgan Fedora" -k ${SOLOIST_API_KEY} -w 127.0.0.1:9090
+EnvironmentFile=%h/.config/soloist/soloist.env      # 0600
+Restart=on-failure
+RestartPreventExitStatus=10                          # expired build: stop, alert instead of loop
+UMask=0077                                           # data/cache files 0600, dirs 0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/soloist %h/.cache/soloist
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+MemoryDenyWriteExecute=no                            # test before enabling; JITs may need W^X off
+SystemCallArchitectures=native
+```
+(User units support fewer sandbox options than system units; verify with `systemd-analyze --user security soloist`.)
+
+**Stronger option for shared machines:** run Soloist as a dedicated system user (`soloist`) via a system unit, so other local users' browsers/processes can still reach loopback but not its data dir; combine with `IPAddressDeny=any` + `IPAddressAllow=` only if you can enumerate Spotify endpoints (usually impractical) — otherwise accept R1.
+
+## 7. Secrets handling
+- Soloist API key: `~/.config/soloist/soloist.env` (`0600`), or `systemd-creds encrypt` + `LoadCredentialEncrypted=` where supported. Never in shell history (`read -rs`), never in git, never in logs/issue reports.
+- Web API client secret: not needed (PKCE). Refresh token: encrypted in `kv`.
+- Hub signing/CA keys: `~/.local/share/soloist-hub/tls/` `0700`/`0600`.
+- `gitleaks` runs pre-commit and in CI.
+
+## 8. Logging & privacy
+- Redact: `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, `code`/`state` on `/oauth/*`, anything matching `spak_`/`shub_`.
+- Audit log is append-only from the app's perspective; rotate by size, keep 90 days by default.
+- Listening history stays local; export/delete via `soloist-hub data export|purge`.
+
+## 9. Supply chain
+See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `govulncheck` + `osv-scanner` + `gosec` + `semgrep` + `trivy fs` + `gitleaks` in CI, Bun installs with dependency install scripts blocked (empty `trustedDependencies`) and a frozen lockfile, GitHub Actions pinned by commit SHA and audited with `zizmor`, SBOM + signed releases.
+
+## 10. Residual risks (accepted, documented)
+
+| ID | Risk | Why accepted / mitigation |
+|---|---|---|
+| R1 | Any local process or browser page can drive Soloist's WS directly, bypassing the hub | Upstream design; single-user laptop assumption; separate-user deployment for shared hosts; watch upstream for an auth option |
+| R2 | Soloist API key visible in process args (`ps`) | Upstream issue #24; single-user host |
+| R3 | No cryptographic verification of Soloist downloads | Upstream issue #31; TOFU hash log + scanning + sandbox |
+| R4 | Soloist crash reporter sends data to Spotify, cannot be disabled | Upstream issue #34; documented |
+| R5 | Spotify can change/withdraw the API or expire builds | Health checks, exit-code-10 handling, pin docs to version |
+
+## 11. Security checklist per release
+- [ ] All CI security jobs green (no HIGH/CRITICAL without a written waiver in `SECURITY-WAIVERS.md`)
+- [ ] `systemd-analyze --user security` score not worse than previous release
+- [ ] CSP / cookie flags / Host allowlist verified with an automated test
+- [ ] New endpoints have scope + rate limit + audit + tests for 401/403/429
+- [ ] Threat model updated if a new boundary, asset or dependency was added
+
+## 12. Reporting
+Private repo: issues labelled `security`. If public later: `SECURITY.md` with a private contact and 90-day disclosure window.
