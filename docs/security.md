@@ -120,9 +120,11 @@ SystemCallArchitectures=native
 ```
 (User units support fewer sandbox options than system units; verify with `systemd-analyze --user security soloist`.)
 
+The hub's own unit (`deploy/systemd/soloist-hub.service`) uses the same sandbox plus `MemoryDenyWriteExecute=yes` (a static Go binary needs no W+X memory) and can only write `~/.local/share/soloist-hub`.
+
 Store the API key once (Soloist ≥ 1.4; it reads stdin without echo and needs the data dir unlocked):
 ```bash
-chmod 700 ~/.local/share/soloist
+install -d -m 700 ~/.local/share/soloist ~/.cache/soloist ~/.local/share/soloist-hub   # also needed before first start: ReadWritePaths must exist
 systemctl --user stop soloist && soloist setup-api-key && systemctl --user start soloist
 ```
 Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (process list).
@@ -138,7 +140,9 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 ## 8. Logging & privacy
 - Redact: `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, `code`/`state` on `/oauth/*`, anything matching `spak_`/`shub_`.
 - Audit log is append-only from the app's perspective; rotate by size, keep 90 days by default.
-- Listening history stays local; export/delete via `soloist-hub data export|purge`.
+- Listening history stays local in `hub.db` (`0600`); export/delete via `soloist-hub data export|purge`. Purge requires `-yes` and vacuums the file.
+- CSV export prefixes cells starting with `= + - @`, tab or CR with `'` (spreadsheet formula injection via track titles).
+- The terminal views (`watch`, `history`, `stats`) strip control characters from metadata (terminal escape injection).
 
 ## 9. Supply chain
 See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `govulncheck` + `osv-scanner` + `gosec` + `semgrep` + `trivy fs` + `gitleaks` in CI, Bun installs with dependency install scripts blocked (empty `trustedDependencies`) and a frozen lockfile, GitHub Actions pinned by commit SHA and audited with `zizmor`, SBOM + signed releases.

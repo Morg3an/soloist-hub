@@ -1,0 +1,26 @@
+# Install: install -d -m 700 ~/.local/share/soloist-hub   # ReadWritePaths must exist
+#          install -m 755 bin/soloist-hub ~/.local/bin/ &&
+#          ln -s "$PWD/deploy/systemd/soloist-hub.service" ~/.config/systemd/user/
+# Hardening rationale: docs/security.md §6. Check with: systemd-analyze --user security soloist-hub
+[Unit]
+Description=soloist-hub (Soloist gateway and listening logger)
+After=soloist.service
+Wants=soloist.service
+
+[Service]
+ExecStart=%h/.local/bin/soloist-hub serve -ws 127.0.0.1:9090
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/soloist-hub
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

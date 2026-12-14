@@ -1,4 +1,5 @@
-# Install: ln -s "$PWD/deploy/systemd/soloist.service" ~/.config/systemd/user/
+# Install: install -d -m 700 ~/.local/share/soloist ~/.cache/soloist   # ReadWritePaths must exist
+#          ln -s "$PWD/deploy/systemd/soloist.service" ~/.config/systemd/user/
 # Hardening rationale: docs/security.md §6. Check with: systemd-analyze --user security soloist
 [Unit]
 Description=Spotify Soloist (Connect receiver, WebSocket API on loopback only)
