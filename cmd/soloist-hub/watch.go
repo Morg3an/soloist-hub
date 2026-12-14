@@ -51,7 +51,7 @@ func watch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		select {
 		case <-ctx.Done():
 			if tty {
-				fmt.Fprintln(stdout)
+				_, _ = fmt.Fprintln(stdout)
 			}
 			return ctx.Err()
 		case <-tick.C:
@@ -60,9 +60,12 @@ func watch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		head, pos := render(sn, sn.PositionAt(time.Now()))
 		switch {
 		case tty:
-			fmt.Fprintf(stdout, "\r\x1b[K%s%s", head, pos)
+			_, err = fmt.Fprintf(stdout, "\r\x1b[K%s%s", head, pos)
 		case head != last: // piped: one line per change, not per tick
-			fmt.Fprintf(stdout, "%s%s\n", head, pos)
+			_, err = fmt.Fprintf(stdout, "%s%s\n", head, pos)
+		}
+		if err != nil {
+			return err // stdout closed (e.g. `watch | head`)
 		}
 		last = head
 	}
