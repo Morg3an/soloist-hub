@@ -31,9 +31,10 @@ sec:
 	trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret,misconfig --skip-files .env .
 	gitleaks git --redact
 
-# golangci-lint, semgrep and trivy: install from their releases with checksum verification
-# (docs/dependencies_and_plugins.md §4), not via go install.
+# Go tools via go install; golangci-lint, trivy and semgrep via the release script
+# (checksum-verified archives, docs/dependencies_and_plugins.md §4).
 tools:
+	./tools/install-release-tools.sh
 	$(GO) install mvdan.cc/gofumpt@$(GOFUMPT_VERSION)
 	$(GO) install honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)

@@ -21,11 +21,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH" # release tools + pipx
       - run: make tools
       - run: make build
       - run: make test
-      - run: go vet ./...
-      - run: staticcheck ./...
-      - run: govulncheck ./...
-      - run: osv-scanner scan source -r .
-      - run: gitleaks git --redact
+      - run: make lint # gofumpt, vet, staticcheck, golangci-lint
+      - run: make sec # govulncheck, gosec, osv-scanner, semgrep, trivy, gitleaks
