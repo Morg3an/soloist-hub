@@ -1,0 +1,115 @@
+# AGENTS.md — instructions for AI coding agents working on soloist-hub
+
+> Save this at the repo root as `AGENTS.md` (the name agent tools look for).
+> Humans: this is also the shortest accurate description of how to work in this repo.
+
+## Project in one paragraph
+soloist-hub is a single Go binary that is the **only intended client** of a local Spotify
+Soloist daemon's WebSocket (`ws://127.0.0.1:9090`). It mirrors Soloist's state, logs listening
+history to SQLite, exposes an authenticated HTTPS API (tokens, scopes, command allowlist, rate
+limits, audit), proxies Spotify Web API search, and serves an embedded Svelte dashboard.
+Read `docs/architecture.md` and `docs/security.md` before changing anything non-trivial.
+
+## Stack
+- Go **1.27.x** (latest patch), cgo disabled (`CGO_ENABLED=0`)
+- SQLite via `modernc.org/sqlite`; WebSockets via `github.com/coder/websocket`
+- Frontend: Svelte 5 + Vite + TypeScript in `web/`, built to `web/dist`, embedded with `go:embed`
+- Bun for the frontend only (package manager + scripts; `bun.lock` committed). Node LTS only for Playwright.
+- Never add a package to `trustedDependencies` (allows install scripts) without a reviewed PR.
+
+## Commands
+```bash
+make dev          # run hub against local Soloist + vite dev server with proxy
+make build        # web build + go build → ./bin/soloist-hub
+make test         # go test -race ./... && (cd web && bun run test)
+make e2e          # Playwright against a fake Soloist
+make lint         # gofumpt check, go vet, staticcheck, golangci-lint, eslint, svelte-check, prettier
+make sec          # govulncheck, gosec, osv-scanner, semgrep, trivy fs, gitleaks, bun audit
+make deps-update  # see docs/dependencies_and_plugins.md
+make fake-soloist # start the fake Soloist WS for local work without Spotify
+```
+A change is **not done** until `make lint test sec` passes.
+
+## Repository map
+```
+cmd/soloist-hub/      CLI entry (serve, token, pair, cert, doctor, stats, history, data, watch)
+internal/upstream/    Soloist WS client (+ fakesoloist/ test server, fixtures/)
+internal/bus/         typed pub/sub
+internal/state/       snapshot + position interpolation
+internal/logger/      play sessioniser
+internal/store/       SQLite + migrations/*.sql
+internal/auth/        tokens, sessions, CSRF, mTLS identity
+internal/ratelimit/   token buckets
+internal/audit/       audit writer
+internal/api/         router, middleware, handlers, SSE
+internal/webapi/      Spotify Web API (PKCE)
+internal/intent/      text → command grammar
+internal/health/      Soloist health & build expiry
+web/                  Svelte dashboard
+deploy/systemd/       user units
+docs/                 architecture, security, ui, milestones, dependencies
+```
+
+## Hard rules (never break these)
+1. **Never** make Soloist's WebSocket reachable beyond `127.0.0.1`, and never add a code path that proxies raw frames from clients to Soloist. Clients send *allowlisted commands*; the hub constructs the frame.
+2. **Never** log, print, return in errors, or commit: Soloist API keys (`spak_…`), hub tokens (`shub_…`), cookies, CSRF tokens, OAuth codes/refresh tokens. Use the redaction helpers in `internal/logx`.
+3. Every new endpoint needs: scope check, rate-limit class, audit entry, and tests for 401/403/429.
+4. Every new Soloist command mapping must be added to the allowlist table in `internal/api/commands.go` **and** `docs/architecture.md` §3.6.
+5. **No new dependency** without: justification in the PR, entry in `docs/dependencies_and_plugins.md`, and a clean `make sec`. Prefer the standard library.
+6. Don't redistribute or vendor the Soloist binary, and don't script downloading it from anywhere but developer.spotify.com.
+7. Don't weaken CSP, cookie flags, Host allowlist, TLS settings or systemd sandboxing without updating `docs/security.md` and saying so in the PR description.
+8. Don't use Spotify logos/wordmarks as project branding; cover art is displayed unaltered.
+9. Migrations are append-only; never edit an applied migration.
+10. **Never stage, commit or push.** Hand the user the `git add` / `git commit` commands instead (see "Git: the user commits, never the agent").
+
+## Simplicity vs. security (ponytail and similar "minimal change" modes)
+Keep code as small as it can be, but these hard rules and `docs/security.md` count as part of the requirement, not as extras. Scope checks, rate limits, audit entries, input limits, redaction, CSRF/Origin/Host checks, TLS settings, systemd sandboxing and their tests are never "unrequested abstraction" and never get cut to make a change smaller. The smallest correct change is the smallest one that satisfies these rules. Be minimal everywhere else: no extra layers, frameworks, config options or dependencies beyond what a task and these rules need. If simplifying would weaken a control, ask the user instead.
+
+## Coding conventions
+- Go: `gofumpt`, small packages, accept interfaces/return structs, `context.Context` first arg, errors wrapped with `%w`, no panics outside `main`. `log/slog` only.
+- Concurrency: one owner goroutine per mutable resource; communicate via channels; run tests with `-race`.
+- JSON from Soloist: decode into typed structs with `DisallowUnknownFields` **off** (Spotify may add fields) but validate required ones.
+- Time: inject a clock (`internal/clock`) — never call `time.Now()` directly in logger/state/ratelimit; use `testing/synctest` where helpful.
+- Frontend: Svelte 5 runes, TypeScript strict, no `{@html}` with untrusted data, no inline scripts/styles that would need CSP relaxations, design tokens from `web/src/lib/tokens.css`.
+- Tests: table-driven; fixtures for Soloist events live in `internal/upstream/fixtures/*.jsonl` (recorded with `soloist ctl trace`, then **scrubbed** of device names/user data).
+
+## Soloist facts agents get wrong
+- `command_result` means *dispatched*, not *applied* — confirm via state events.
+- `add_to_queue` accepts **track URIs only**; there is **no search** and no playlist editing in Soloist (use `internal/webapi`).
+- `queue_changed` broadcasts ≤ 10 entries; use `get_queue` (limit up to 80) for more.
+- Position: `position_ms + (now − timestamp_ms) × speed`.
+- Exit code `10` = expired build (90-day lifetime). Exit `1` = bad args / data dir locked.
+- Port `0` → read `ws.port` / `ws.addr` from the data dir; files vanish on shutdown.
+
+## Commit & PR
+- Conventional Commits (`feat(api): …`, `fix(logger): …`, `sec(auth): …`, `docs: …`). The user runs the commits; see "Git: the user commits, never the agent".
+- PR template (filled in by the user) must answer: what changed, which milestone, security impact (none / boundary / auth / deps), tests added.
+- Keep PRs < ~400 lines of non-generated diff where possible.
+
+## When unsure
+Stop and ask the user. Don't guess on anything in `auth/`, `api/`, `upstream/` or deployment. Put a `TODO(agent):` comment with the question at the spot in the code, and list the open questions at the top of your handoff message.
+
+## Git: the user commits, never the agent
+You may read git state (`git status`, `git diff`, `git log`). You may **not** run any command that changes history or the remote: no `git add`, `git commit`, `git push`, `git tag`, `git rebase`, `git reset`, `git stash`, and no `gh pr create`. This holds even when tests pass and the change looks finished. Only an explicit "go ahead and commit" from the user in the current conversation lifts it, and only for that one commit.
+
+When a change is ready, end with a handoff the user can copy:
+
+1. **What changed:** 2–4 bullets, each naming a file or package and why.
+2. **Checks run:** e.g. `make lint test sec`, and the result.
+3. **Commands**, one commit per logical change, files staged by explicit path (never `git add .` or `-A`):
+
+```bash
+git add internal/ratelimit/bucket.go internal/ratelimit/bucket_test.go
+git commit -m "feat(ratelimit): add per-token bucket for control commands" \
+  -m "Limits control commands to 30/min with a burst of 5 per token.
+Volume has its own bucket so slider drags don't eat the control budget.
+Covered by table tests for refill, burst and 429 responses."
+```
+
+Commit message rules, so a reviewer can follow the history:
+- **Subject:** Conventional Commit type and scope, imperative mood, lowercase, no full stop, ≤ 72 characters. It says *what* changed (`fix(logger): stop counting seeks as listened time`), not *"update files"*.
+- **Body:** optional for trivial changes, otherwise 1–4 short lines on *why* and anything a reviewer should look at first. Wrap at 72 characters.
+- Add a `Security:` line in the body whenever auth, the API, the upstream client, dependencies or deployment changed, e.g. `Security: new endpoint, scope control, rate-limited, audited`.
+- Never put secrets, tokens, device names or personal data in commit messages.
+
+If the change should be split, give the commands for each commit in the order to run them.

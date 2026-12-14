@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "soloist-api-key"
+description = "Soloist API key"
+regex = '''spak_[A-Za-z0-9_-]{32}'''
+keywords = ["spak_"]
+
+[[rules]]
+id = "soloist-hub-token"
+description = "soloist-hub bearer token (shub_ + 32 bytes base64url)"
+regex = '''shub_[A-Za-z0-9_-]{43}'''
+keywords = ["shub_"]

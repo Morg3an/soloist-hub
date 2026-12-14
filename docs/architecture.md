@@ -1,0 +1,189 @@
+# soloist-hub — Architecture
+
+> One process that owns the connection to Spotify Soloist and turns its unauthenticated,
+> loopback-only WebSocket into a secure, observable, multi-client service.
+
+## 1. Goals
+
+| # | Goal | Delivered by |
+|---|------|--------------|
+| G1 | Control Soloist from a phone / another room **safely** | Gateway API (auth, scopes, allowlist, rate limits, audit) |
+| G2 | Keep a personal listening history and stats | Listening logger (SQLite) |
+| G3 | Search the catalog and play by text (later voice) | Web API adapter + intent parser |
+| G4 | See everything Soloist exposes in one place | Embedded dashboard (Svelte) |
+
+### Non-goals
+- Redistributing the Soloist binary (forbidden by Spotify — the hub only *points at* an installed `soloist`).
+- Multi-tenant / public hosting. Personal Access allows sharing with up to 5 users; design for 1–5.
+- Audio processing. Soloist exposes no audio data; the hub never touches PCM.
+
+## 2. System context
+
+```
+                 ┌───────────────────────── Fedora host ─────────────────────────┐
+  Phone / laptop │                                                               │
+  browser / CLI ─┼─HTTPS──► soloist-hub ──ws://127.0.0.1:9090──► soloist daemon ─┼──► Spotify cloud
+  (LAN or VPN)   │            │   ▲                                  │            │
+                 │            │   └── SQLite (hub.db)                └─► PipeWire ─► speakers/DAC
+                 │            └──HTTPS──► api.spotify.com (Web API, OAuth PKCE)  │
+                 └───────────────────────────────────────────────────────────────┘
+  Spotify mobile/desktop apps ──Spotify Connect──► soloist daemon (unchanged, still works)
+```
+
+Trust boundaries (detailed in `security.md`):
+1. **Network → hub** (untrusted clients; everything authenticated)
+2. **hub → Soloist WS** (loopback; Soloist itself has no auth — the hub is the only *intended* client)
+3. **hub → Spotify Web API** (OAuth tokens, outbound TLS)
+4. **hub → disk** (SQLite, secrets, TLS keys)
+
+## 3. Components
+
+```
+cmd/soloist-hub/            main, CLI subcommands (serve, token, cert, doctor, migrate)
+internal/
+  config/                   TOML config + env overrides, validation
+  upstream/                 Soloist WS client: connect, reconnect, send, decode events
+  bus/                      in-process pub/sub (typed events, bounded per-subscriber buffers)
+  state/                    materialised "now" model: playback, queue, device, auth, position
+  logger/                   play sessioniser → store
+  store/                    SQLite access, embedded SQL migrations
+  auth/                     tokens (hashed), sessions (cookies), scopes, mTLS identity
+  ratelimit/                token-bucket per identity + per command class
+  audit/                    append-only audit log writer
+  api/                      HTTP router, handlers, SSE stream, middleware chain
+  webapi/                   Spotify Web API client (PKCE, refresh, search, metadata)
+  intent/                   text → command parser ("play X", "queue Y", "volume 40")
+  health/                   Soloist health: pid, ws reachability, build expiry
+web/                        Svelte 5 + Vite dashboard → built into web/dist, embedded via go:embed
+deploy/systemd/             soloist.service, soloist-hub.service (user units)
+docs/                       these documents
+```
+
+### 3.1 Upstream client (`internal/upstream`)
+- Connects to `ws://127.0.0.1:<port>`. Port comes from config (fixed, recommended `9090`), falling back to reading `ws.port` / `ws.addr` from Soloist's data dir (`~/.local/share/soloist` or `$STATE_DIRECTORY`).
+- **Single connection**, reconnect with exponential backoff + jitter (250 ms → 30 s cap).
+- After every (re)connect: expect `auth_state`, then send `get_state` and `get_queue` (limit 80) to resync — never trust cached state across a reconnect.
+- Read limit on frames (e.g. 1 MiB) and strict JSON decoding into typed structs; unknown event types are counted and logged at debug, not fatal.
+- **Command correlation caveat:** Soloist's `command_result` carries only the command name (no request id) and means "dispatched", not "applied". The hub therefore:
+  - serialises outbound control commands through one goroutine,
+  - treats `command_result` as an ack, and
+  - confirms effects by watching the resulting state events (`playback_changed`, `volume_changed`, …) with a timeout.
+
+### 3.2 Event bus (`internal/bus`)
+- Typed events (`TrackChanged`, `PlaybackChanged`, `PositionSync`, `QueueChanged`, `VolumeChanged`, `DeviceChanged`, `ContextChanged`, `OptionsChanged`, `AuthState`, `UpstreamUp/Down`).
+- Each subscriber has a bounded channel; slow subscribers are dropped (SSE clients reconnect and get a fresh snapshot). The logger subscriber is never dropped — it uses a larger buffer and blocks the bus only as a last resort, with a metric.
+
+### 3.3 State model (`internal/state`)
+- Holds the latest `playback_state` snapshot, patched by incremental events.
+- Position interpolation: `pos = position_ms + (now − timestamp_ms) × speed` (speed 0 when paused).
+- Exposes `Snapshot()` for API reads and SSE initial frames.
+
+### 3.4 Listening logger (`internal/logger`)
+Sessioniser turns the event stream into *plays*:
+
+| Rule | Value (configurable) |
+|------|------|
+| A play starts | on `track_changed` (or `playing` after idle) |
+| Listened time | sum of wall-clock while `speed > 0`, corrected by `position_sync` |
+| Counts as **play** | listened ≥ 30 s **or** ≥ 50 % of `duration_ms` |
+| Counts as **skip** | ended by `skip_next` / track change before the play threshold |
+| Seek | recorded; listened time is not double-counted |
+| Source | `context` / `queue` / `autoplay` from queue entry `source` |
+
+Also persists track metadata (name, creators, album, cover URLs, duration, explicit) once per URI.
+
+### 3.5 Store (`internal/store`)
+SQLite (pure Go, `modernc.org/sqlite`), WAL mode, `foreign_keys=ON`, migrations embedded as SQL files.
+
+```sql
+tracks      (uri PK, entity_type, name, album_uri, album_name, creators_json, cover_json,
+             duration_ms, explicit, first_seen_at, last_seen_at)
+plays       (id PK, track_uri FK, started_at, ended_at, listened_ms, completed BOOL,
+             skipped BOOL, source, context_uri, device_name)
+tokens      (id PK, name, hash UNIQUE, scopes, created_at, last_used_at, expires_at, revoked_at)
+sessions    (id PK, token_id FK, hash UNIQUE, csrf_hash, created_at, expires_at, ua, ip)
+audit_log   (id PK, at, actor, actor_kind, action, target, args_json, result, ip)
+client_certs(serial PK, name, fingerprint, not_after, revoked_at)
+kv          (key PK, value)   -- e.g. web_api refresh token (encrypted), last build expiry
+```
+
+### 3.6 Gateway API (`internal/api`)
+Default bind `127.0.0.1:8443` (TLS). LAN exposure is opt-in (`listen = "0.0.0.0:8443"`), see `security.md`.
+
+| Method | Path | Scope | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/health` | none | liveness only (no details) |
+| GET | `/api/v1/status` | `read` | hub + upstream + Soloist build expiry |
+| GET | `/api/v1/state` | `read` | current snapshot |
+| GET | `/api/v1/queue?limit=` | `read` | queue (≤ 80) |
+| GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |
+| POST | `/api/v1/commands` | per command | `{ "command": "skip_next", "args": {…} }` |
+| GET | `/api/v1/history` | `read` | paged plays |
+| GET | `/api/v1/stats/*` | `read` | top tracks/artists, hours, skip rate, heatmap |
+| GET | `/api/v1/search?q=&type=` | `search` | Web API search proxy |
+| POST | `/api/v1/intent` | `control` | `{ "text": "play lofi beats" }` |
+| POST | `/api/v1/session` | — | exchange token/pairing code → session cookie |
+| * | `/api/v1/admin/*` | `admin` | tokens, certs, audit read |
+
+**Command allowlist & scopes**
+
+| Command | Scope |
+|---|---|
+| `play`, `pause`, `skip_next`, `skip_prev`, `seek`, `set_shuffle`, `set_repeat_context`, `set_repeat_track`, `add_to_queue` | `control` |
+| `set_volume` | `volume` (separate so a kid's/guest token can skip but not blast) |
+| `activate`, `deactivate` | `admin` |
+| anything else | rejected 400, audited |
+
+**Middleware chain (order matters):** request id → real-IP (trusted proxies only) → TLS/mTLS identity → authn (bearer or session cookie) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
+
+Why **SSE** for the dashboard instead of WebSocket: one-way fits the event stream, works over plain HTTP/2, reconnects automatically, and is authenticated by the same `HttpOnly` session cookie. Commands go over normal `POST` with CSRF tokens.
+
+### 3.7 Web API adapter (`internal/webapi`)
+- OAuth 2.0 Authorization Code **with PKCE**, redirect to `https://127.0.0.1:8443/oauth/callback`.
+- Refresh token encrypted at rest (AES-GCM, key from systemd credential or a 0600 key file).
+- Uses: search (tracks, albums, playlists, episodes), richer metadata, playlist reads. Result URIs feed `play` / `add_to_queue` on Soloist.
+- Respect `Retry-After`; cache search results briefly (60 s).
+
+### 3.8 Intent parser (`internal/intent`)
+Deterministic grammar first (no LLM required):
+`play <query>`, `queue <query>`, `pause`, `resume`, `next`, `back`, `volume <0-100|up|down>`, `shuffle on|off`, `repeat off|track|context`, `what's playing`.
+`<query>` → Web API search → best match → command. An LLM/voice front-end can later call `/api/v1/intent` as just another scoped client — it never gets more power than the token it holds.
+
+### 3.9 Health (`internal/health`)
+- Soloist reachable (upstream connected), pid file present.
+- Build expiry = build timestamp from `soloist --version` + 90 days → warning at 14 days, critical at 3, `expired` when the service exits with code 10.
+- Optionally read `systemctl --user show soloist -p ExecMainStatus`.
+
+### 3.10 Dashboard (`web/`)
+Svelte 5 + Vite + TypeScript, built to static assets and embedded with `go:embed`, served under `/` with a strict CSP. See `ui.md`.
+
+## 4. Key flows
+
+**Skip from phone**
+```
+phone ─POST /commands {skip_next} (Bearer)─► authn ─► scope control ─► ratelimit ─► audit(pending)
+      ─► upstream.Send ─► soloist ─► command_result ─► track_changed ─► bus ─► SSE + logger
+      ─► audit(ok, confirmed_by=track_changed) ─► 202 to phone
+```
+
+**"play lofi beats"**
+```
+POST /intent ─► parse(play, "lofi beats") ─► webapi.Search ─► pick top playlist/track URI
+            ─► upstream.Send(play{uri}) ─► confirm via context_changed/track_changed
+```
+
+## 5. Deployment
+- Two **systemd user units** (`deploy/systemd/`): `soloist.service` (runs Soloist with `--ws 127.0.0.1:9090`) and `soloist-hub.service` (`After=`/`Wants=` soloist).
+- Paths: config `~/.config/soloist-hub/config.toml`, data `~/.local/share/soloist-hub/` (hub.db, tls/), secrets via `systemd-creds` where available.
+- Targets: Fedora x86_64 now; aarch64 (Pi 4/5, Debian trixie+, glibc ≥ 2.38 for Soloist) later — the hub is a static, cgo-free Go binary so cross-compiling is trivial.
+
+## 6. Observability
+- `log/slog` JSON logs; **never** log tokens, cookies, API keys, refresh tokens, or full query strings for `/oauth/*`.
+- `/api/v1/status` for humans; optional Prometheus `/metrics` on loopback only (upstream reconnects, bus drops, command latency, auth failures).
+
+## 7. Known Soloist constraints that shape this design
+- WS API has no auth/TLS/Origin checks → hub must be the security boundary, Soloist stays on loopback.
+- No search, no playlist editing, `add_to_queue` tracks only → Web API fills the gap.
+- `command_result` ≠ state applied → confirm via events.
+- Builds expire after 90 days (exit 10) → health + alerting.
+- API key only via CLI flag (visible in `ps`, upstream issue #24) → single-user host assumption, documented residual risk.
