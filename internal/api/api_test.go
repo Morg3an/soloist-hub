@@ -914,7 +914,7 @@ func TestSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sp.TokenURL, sp.SearchURL = tokens.URL, search.URL
+	sp.TokenURL, sp.APIURL = tokens.URL, search.URL
 	e.s.cfg.Spotify = sp
 	w := get("x")
 	expect(t, w, http.StatusServiceUnavailable)
@@ -1006,28 +1006,13 @@ func TestIntent(t *testing.T) {
 	// play / queue <name> search Spotify, then send play / add_to_queue.
 	answer := `{"tracks":{"items":[{"uri":"spotify:track:0123456789abcdefghijkl","name":"Blue Song","artists":[{"name":"A"}]}]},
 	 "albums":{"items":[{"uri":"spotify:album:0123456789abcdefghijkl","name":"Blue","artists":[{"name":"A"}]}]}}`
-	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	e.connectSpotify(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("q") == "nothing" {
 			_, _ = io.WriteString(w, `{}`)
 			return
 		}
 		_, _ = io.WriteString(w, answer)
-	}))
-	t.Cleanup(search.Close)
-	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"access_token":"at","refresh_token":"rt","expires_in":3600}`)
-	}))
-	t.Cleanup(tokens.Close)
-	sp, err := webapi.New("0123456789abcdef0123456789abcdef", "https://127.0.0.1:8443/oauth/callback", make([]byte, 32), e.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp.TokenURL, sp.SearchURL = tokens.URL, search.URL
-	e.s.cfg.Spotify = sp
-	u, _ := url.Parse(sp.Begin(e.clock.Now()))
-	if err := sp.Finish(context.Background(), u.Query().Get("state"), "c", e.clock.Now()); err != nil {
-		t.Fatal(err)
-	}
+	})
 	all := e.token(auth.Control, auth.Search)
 	w = say(all, "play blue")
 	expect(t, w, http.StatusAccepted)
@@ -1049,5 +1034,61 @@ func TestIntent(t *testing.T) {
 	log, _ := e.db.AuditLog(context.Background(), 1, false)
 	if log[0].Action != "POST /api/v1/intent" || log[0].Args["text"] != "play nothing" {
 		t.Fatalf("audit %+v", log[0])
+	}
+}
+
+// connectSpotify gives the hub a signed-in Spotify account whose Web API is api.
+func (e *env) connectSpotify(api http.HandlerFunc) {
+	e.t.Helper()
+	srv := httptest.NewServer(api)
+	e.t.Cleanup(srv.Close)
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"access_token":"at","refresh_token":"rt","expires_in":3600}`)
+	}))
+	e.t.Cleanup(tokens.Close)
+	sp, err := webapi.New("0123456789abcdef0123456789abcdef", "https://127.0.0.1:8443/oauth/callback", make([]byte, 32), e.db)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	sp.TokenURL, sp.APIURL = tokens.URL, srv.URL
+	u, _ := url.Parse(sp.Begin(e.clock.Now()))
+	if err := sp.Finish(context.Background(), u.Query().Get("state"), "c", e.clock.Now()); err != nil {
+		e.t.Fatal(err)
+	}
+	e.s.cfg.Spotify = sp
+}
+
+func TestLibrary(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(auth.Search)
+	get := func(path string) *httptest.ResponseRecorder {
+		e.clock.add(3 * time.Second) // the Spotify class refills one request per 3 s
+		return e.do(call{method: "GET", path: path, hdr: bearer(tok)})
+	}
+	expect(t, get("/api/v1/library/playlists"), http.StatusServiceUnavailable) // Spotify not set up
+	expect(t, get("/api/v1/library/albums?offset=-1"), http.StatusBadRequest)
+	expect(t, get("/api/v1/library/albums?offset=x"), http.StatusBadRequest)
+
+	e.connectSpotify(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/me/albums" { // connected before the hub asked for user-library-read
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, `{"next":"more","items":[{"uri":"spotify:playlist:0123456789abcdefghijkl","name":"Mine","owner":{"display_name":"Me"}}]}`)
+	})
+	w := get("/api/v1/library/playlists?offset=50")
+	expect(t, w, http.StatusOK)
+	var p webapi.Page
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || len(p.Items) != 1 || p.Next != 100 {
+		t.Fatalf("playlists page %s", w.Body)
+	}
+	w = get("/api/v1/library/albums")
+	expect(t, w, http.StatusServiceUnavailable)
+	if !strings.Contains(w.Body.String(), "connects Spotify again") {
+		t.Fatalf("not allowed: %s", w.Body)
+	}
+	log, _ := e.db.AuditLog(context.Background(), 2, false)
+	if log[1].Action != "GET /api/v1/library/playlists" || log[1].Args["offset"] != float64(50) {
+		t.Fatalf("audit %+v", log[1])
 	}
 }

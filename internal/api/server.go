@@ -103,7 +103,7 @@ func New(cfg Config, db *store.Store, st *state.State, b *bus.Bus[upstream.Event
 		read:           ratelimit.New(c, 120, 20),
 		control:        ratelimit.New(c, 30, 5),
 		volume:         ratelimit.New(c, 60, 10),
-		searches:       ratelimit.New(c, 20, 5),
+		searches:       ratelimit.New(c, 20, 10), // burst 10: a Library visit plus a typed search
 		sse:            map[string]int{},
 	}
 	for _, h := range cfg.Hosts {
@@ -240,12 +240,14 @@ var routes = []route{
 	{"GET /api/v1/events", auth.Read, readLimit, (*Server).events},
 	{"POST /api/v1/commands", authed, nil, (*Server).command},
 	// Shares the search class; each command it runs also counts against control/volume.
-	{"POST /api/v1/intent", authed, func(s *Server) *ratelimit.Limiter { return s.searches }, (*Server).intent},
+	{"POST /api/v1/intent", authed, spotifyLimit, (*Server).intent},
 	{"GET /api/v1/history", auth.Read, readLimit, (*Server).history},
 	{"GET /api/v1/stats/top-tracks", auth.Read, readLimit, (*Server).topTracks},
 	{"GET /api/v1/stats/top-artists", auth.Read, readLimit, (*Server).topArtists},
 	{"GET /api/v1/stats/overview", auth.Read, readLimit, (*Server).overview},
-	{"GET /api/v1/search", auth.Search, func(s *Server) *ratelimit.Limiter { return s.searches }, (*Server).search},
+	{"GET /api/v1/search", auth.Search, spotifyLimit, (*Server).search},
+	{"GET /api/v1/library/playlists", auth.Search, spotifyLimit, (*Server).libraryPlaylists},
+	{"GET /api/v1/library/albums", auth.Search, spotifyLimit, (*Server).libraryAlbums},
 	{"POST /api/v1/session", public, func(s *Server) *ratelimit.Limiter { return s.login }, (*Server).createSession},
 	{"DELETE /api/v1/session", auth.Read, readLimit, (*Server).deleteSession},
 	// Admin reads use the read class: one Access page load is three of them, and the control
@@ -263,7 +265,10 @@ var routes = []route{
 	{"GET /oauth/callback", public, func(s *Server) *ratelimit.Limiter { return s.login }, (*Server).spotifyCallback},
 }
 
-func readLimit(s *Server) *ratelimit.Limiter    { return s.read }
+func readLimit(s *Server) *ratelimit.Limiter { return s.read }
+
+// spotifyLimit is the search/intent/library class: each request may be a Spotify call.
+func spotifyLimit(s *Server) *ratelimit.Limiter { return s.searches }
 func controlLimit(s *Server) *ratelimit.Limiter { return s.control }
 
 // headers sets the security headers on every response and enforces the Host allowlist

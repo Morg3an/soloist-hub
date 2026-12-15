@@ -533,23 +533,56 @@ func userText(q *req, s, field string) (string, bool) {
 
 // spotifySearch runs a search; when ok is false it has written the error response.
 func (s *Server) spotifySearch(q *req, text string) (webapi.Results, bool) {
-	if s.cfg.Spotify == nil {
-		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
+	if !s.spotifyOn(q) {
 		return webapi.Results{}, false
 	}
 	r, err := s.cfg.Spotify.Search(q.r.Context(), text, q.now)
+	return r, s.spotifyOK(q, err)
+}
+
+func (s *Server) spotifyOn(q *req) bool {
+	if s.cfg.Spotify == nil {
+		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
+	}
+	return s.cfg.Spotify != nil
+}
+
+// spotifyOK reports whether a Spotify call succeeded; if not, it has written the response.
+// Spotify being unready is 503 with words for a person; other failures are 502.
+func (s *Server) spotifyOK(q *req, err error) bool {
 	var slow *webapi.SlowDown
 	switch {
+	case err == nil:
+		return true
 	case errors.Is(err, webapi.ErrNotConnected):
 		q.fail(http.StatusServiceUnavailable, "no Spotify account is connected; an admin connects one in Settings")
+	case errors.Is(err, webapi.ErrNotAllowed):
+		q.fail(http.StatusServiceUnavailable, "Spotify hasn't allowed this yet; an admin connects Spotify again in Settings")
 	case errors.As(err, &slow):
 		q.w.Header().Set("Retry-After", strconv.Itoa(int(slow.Wait.Seconds()+0.999)))
 		q.fail(http.StatusServiceUnavailable, "Spotify asked the hub to slow down; try again later")
-	case err != nil:
-		s.log.Error("spotify search failed", "err", err, "request_id", q.rid)
-		q.fail(http.StatusBadGateway, "spotify search failed")
 	default:
-		return r, true
+		s.log.Error("spotify call failed", "err", err, "request_id", q.rid)
+		q.fail(http.StatusBadGateway, "the Spotify request failed")
 	}
-	return webapi.Results{}, false
+	return false
+}
+
+func (s *Server) libraryPlaylists(q *req) { s.library(q, (*webapi.Client).Playlists) }
+func (s *Server) libraryAlbums(q *req)    { s.library(q, (*webapi.Client).Albums) }
+
+// library serves one page (50) of the connected account's playlists or saved albums.
+func (s *Server) library(q *req, page func(*webapi.Client, context.Context, int, time.Time) (webapi.Page, error)) {
+	offset, ok := intParam(q, "offset", 0, 0, 100_000)
+	if !ok {
+		return
+	}
+	q.target, q.args = "spotify", map[string]any{"offset": offset}
+	if !s.spotifyOn(q) {
+		return
+	}
+	p, err := page(s.cfg.Spotify, q.r.Context(), offset, q.now)
+	if s.spotifyOK(q, err) {
+		q.json(http.StatusOK, p)
+	}
 }
