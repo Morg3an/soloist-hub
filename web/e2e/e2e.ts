@@ -105,8 +105,12 @@ try {
     }
   };
   await new Promise((ok) => (sock.onopen = ok));
+  // If Firefox dies, fail every pending call instead of waiting forever.
+  sock.onclose = () => waiting.forEach((f) => f({ type: "error", message: "Firefox closed" }));
   const send = <T>(method: string, params: object = {}) =>
     new Promise<{ type: string; result?: unknown; message?: string }>((ok) => {
+      if (sock.readyState !== WebSocket.OPEN)
+        return ok({ type: "error", message: "Firefox closed" });
       waiting.set(++id, ok);
       sock.send(JSON.stringify({ id, method, params }));
     }).then((m) => {
@@ -196,7 +200,7 @@ try {
   );
   await click("[aria-label=Pause]");
   await waitFor(
-    `fetch("/api/v1/admin/audit?limit=20").then((r) => r.json()).then((l) => l.some((a) => a.action === "POST /api/v1/commands" && a.target === "pause" && a.result === "202"))`,
+    `fetch("/api/v1/admin/audit?limit=5&changes=1").then((r) => r.json()).then((l) => l.some((a) => a.action === "POST /api/v1/commands" && a.target === "pause" && a.result === "202"))`,
     "pause reaches the hub and Soloist",
   );
 

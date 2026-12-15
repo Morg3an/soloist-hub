@@ -10,6 +10,7 @@ permissions: {}
 jobs:
   go:
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # a stuck step fails fast instead of running for GitHub's 6 h default
     permissions:
       contents: read
     steps:
@@ -27,8 +28,8 @@ jobs:
           no-cache: true
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH" # release tools + pipx
       - run: make tools
-      - run: make build # web (bun install --frozen-lockfile) + go
-      - run: make test
+      # make e2e builds first (web with bun install --frozen-lockfile, then go), so no separate make build
       - run: make e2e # dashboard in headless Firefox (preinstalled on ubuntu-latest) against the fake Soloist
+      - run: make test
       - run: make lint # gofumpt, vet, staticcheck, golangci-lint, svelte-check, prettier
       - run: make sec # govulncheck, gosec, osv-scanner, semgrep, trivy, gitleaks, bun audit
