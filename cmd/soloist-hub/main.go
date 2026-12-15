@@ -14,7 +14,10 @@ import (
 const usage = `usage: soloist-hub <command> [flags]
 
 commands:
-  serve                   run the hub: follow Soloist and log listening history
+  serve                   run the hub: follow Soloist, log listening history, serve the HTTPS API
+  cert init [-host ...]   create the private CA and server certificate
+  token create|list|revoke
+  pair [-scopes read]     print a single-use pairing code for a browser
   watch                   live view of Soloist's state in the terminal
   history [-limit 20]     recent plays and skips
   stats top [-days 30]    top tracks and artists
@@ -42,6 +45,12 @@ func main() {
 		err = stats(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "data":
 		err = data(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "cert":
+		err = cert(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "token":
+		err = token(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "pair":
+		err = pair(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
