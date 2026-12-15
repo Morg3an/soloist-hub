@@ -9,8 +9,8 @@ After=soloist.service
 Wants=soloist.service
 
 [Service]
-# HTTPS on 127.0.0.1:8443 by default. LAN/VPN is opt-in: add e.g. -listen 192.168.1.10:8443
-# (an address in the cert from cert init) and open the port in a trusted firewalld zone only.
+# HTTPS on 127.0.0.1:8443 by default. LAN/VPN is opt-in, in a drop-in (README step 3):
+# -listen 127.0.0.1:8443,192.168.1.10:8443 (every address must be in the cert from cert init).
 # Keep -ws: the sandbox hides Soloist's data dir (and its API key), so ws.addr/ws.port
 # can't be read from here.
 ExecStart=%h/.local/bin/soloist-hub serve -ws 127.0.0.1:9090 -max-volume 80

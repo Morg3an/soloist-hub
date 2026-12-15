@@ -14,8 +14,8 @@ it, and everything else talks to soloist-hub.
 | M0 Foundations | done | Sandboxed `soloist` user unit, CI, secret scanning, pinned tooling |
 | M1 Upstream core | done | Robust Soloist client (reconnect, resync), live `watch` view |
 | M2 Listening logger | done | Local listening history in SQLite: `history`, `stats`, `data export/purge` |
-| M3 Gateway | built, awaiting phone check | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
-| M4 Dashboard | planned | Embedded web dashboard (phone + desktop) |
+| M3 Gateway | built, awaiting local manual checks | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
+| M4 Dashboard | planned | Embedded web dashboard (desktop, phone-width ready) |
 | M5 Search & text control | planned | "play <album>", "queue <track>" via the Spotify Web API |
 | M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
 
@@ -93,14 +93,24 @@ journalctl --user -u soloist-hub -f            # JSON logs
 The API listens on `127.0.0.1:8443`. To use it from another device on your LAN or VPN:
 
 ```bash
-soloist-hub cert init -host 192.168.1.10       # your machine's LAN/VPN IP (and/or a name); keeps the CA
-# add  -listen 192.168.1.10:8443  to ExecStart in deploy/systemd/soloist-hub.service, then:
+soloist-hub cert init -host 192.168.1.10       # your machine's LAN/VPN IP (and/or a .lan/.local name)
+# Keep your IP out of the repo: a drop-in in ~/.config/systemd/user/soloist-hub.service.d/
+mkdir -p ~/.config/systemd/user/soloist-hub.service.d
+printf '[Service]\nExecStart=\nExecStart=%%h/.local/bin/soloist-hub serve -ws 127.0.0.1:9090 -max-volume 80 -listen 127.0.0.1:8443,192.168.1.10:8443\n' \
+  > ~/.config/systemd/user/soloist-hub.service.d/lan.conf
 systemctl --user daemon-reload && systemctl --user restart soloist-hub
-sudo firewall-cmd --zone=home --add-port=8443/tcp --permanent && sudo firewall-cmd --reload
 ```
 
-Install `~/.local/share/soloist-hub/tls/ca.pem` as a trusted CA on the phone. Never
-port-forward the hub to the internet ([`docs/security.md` §5](docs/security.md)).
+Keep `127.0.0.1:8443` in the list: admin calls only count from loopback. A LAN address that
+isn't up yet (Wi-Fi still connecting, another network) doesn't stop the hub; it starts
+answering there when the address comes back. Reserve the IP for this machine in your router.
+Fedora Workstation's default firewall zone already allows ports 1025-65535; elsewhere open
+8443 in a trusted zone only.
+
+Install `~/.local/share/soloist-hub/tls/ca.pem` as a trusted CA on the phone (never
+`ca-key.pem`). The CA can only vouch for private IPs and `.local`/`.lan`/`.home.arpa`/`.internal`
+names, so trusting it doesn't let anyone fake other sites. Never port-forward the hub to the
+internet ([`docs/security.md` §5](docs/security.md)).
 
 ## Usage
 

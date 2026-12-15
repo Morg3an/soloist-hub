@@ -99,7 +99,7 @@ Bun **does not run dependency lifecycle scripts** (`postinstall` etc.) unless th
 | **Socket** (GitHub app + `socket scan create` in CI) | **malware & suspicious behaviour** in npm packages: install scripts, obfuscation, network/shell access, typosquats | on every lockfile change |
 | **bun audit --audit-level=high** | npm registry advisories for everything in bun.lock | CI |
 | **ClamAV** (`clamscan`) | malware in downloaded artefacts (Soloist archives, release tarballs) | Soloist update routine, release job |
-| **zizmor** | insecure GitHub Actions workflows (injection, over-broad permissions, unpinned actions) | CI |
+| **zizmor** | insecure GitHub Actions workflows (injection, over-broad permissions, unpinned actions) | CI (planned, not wired in yet) |
 | **OpenSSF Scorecard** | repo security posture | weekly |
 | **Syft** → **Grype** | SBOM (SPDX/CycloneDX) + vuln scan of the shipped binary | release |
 | **cosign** (keyless) + SLSA provenance | signed release artefacts users can verify | release |

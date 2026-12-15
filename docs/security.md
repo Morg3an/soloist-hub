@@ -34,11 +34,11 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 | LAN → hub | Tampering / info disclosure | TLS 1.3 only, HSTS, no plaintext listener |
 | Browser → hub | CSRF | `SameSite=Strict` `HttpOnly` `Secure` cookies + double-submit CSRF token on unsafe methods + Origin/`Sec-Fetch-Site` check |
 | Browser → hub | DNS rebinding | `Host` header allowlist (`127.0.0.1`, `localhost`, configured LAN names/IPs) |
-| Browser → hub | XSS | Svelte auto-escaping, strict CSP (`default-src 'self'; img-src 'self' https://i.scdn.co; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`), no inline scripts, Trusted Types where supported |
+| Browser → hub | XSS | Strict CSP on every response (`default-src 'self'; img-src 'self' https://i.scdn.co; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`); with the dashboard (M4): Svelte auto-escaping, no inline scripts, Trusted Types where supported |
 | Client → hub | Elevation | Scoped tokens; command allowlist; admin endpoints need `admin` scope (+ mTLS when not loopback) |
 | Client → hub | DoS / repudiation | Token-bucket rate limits per identity & command class; request size limits; audit log of every command, auth failure and admin action |
-| hub → Web API | Token theft | PKCE, `state` param, exact redirect URI, refresh token AES-GCM-encrypted at rest |
-| hub → disk | Info disclosure | Files `0600`, dirs `0700`; secrets via `systemd-creds`; hub.db has no secrets except encrypted ones |
+| hub → Web API (M5) | Token theft | PKCE, `state` param, exact redirect URI, refresh token AES-GCM-encrypted at rest |
+| hub → disk | Info disclosure | Files `0600`, dirs `0700`; hub.db stores hub secrets only as SHA-256 hashes (the Web API refresh token, M5, encrypted) |
 | Internet → Soloist binary | Tampering (no signatures, upstream issue #31) | Download only from developer.spotify.com, record SHA-256 per version (TOFU log), malware scan, sandboxed unit |
 
 ## 4. Authentication & authorization design
@@ -56,12 +56,12 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 - `POST /api/v1/session` with a token or a short-lived **pairing code** (8 chars `XXXX-XXXX`, Crockford base32 = 40 bits, 5-minute TTL, single use and consumed atomically, printed by `soloist-hub pair [-scopes …]`). Failed attempts feed the per-IP lockout, so guessing is hopeless within the TTL. A used code creates a token named `<name> (paired)` whose secret is never shown and which expires with the session, so `token list` shows every paired device and `token revoke` ends its session.
 - Session cookie: `__Host-shub_session` = `shs_` + 32 random bytes, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute (never past the token's own expiry). Stored hashed. `DELETE /api/v1/session` logs out. Expired sessions and pairing codes are deleted daily, and tokens 30 days after they expire (with their sessions).
 - CSRF: separate random token returned in JSON, sent as `X-CSRF-Token` on every unsafe method of a cookie session, stored hashed. Bearer requests need none (a foreign page can't attach the header).
-- Origin: unsafe methods and SSE refuse an `Origin` that isn't `https://<allowed host>:<port>` and any `Sec-Fetch-Site` other than `same-origin`/`none`. Requests with neither header (curl, apps) are allowed: they must carry a bearer token.
+- Origin: unsafe methods and SSE refuse an `Origin` that isn't `https://<allowed host>:<port>` and any `Sec-Fetch-Site` other than `same-origin`/`none`. Requests with neither header (curl, apps) pass this check; they still need a bearer token, or a session cookie plus its CSRF token for unsafe methods.
 
 ### mTLS
-- `soloist-hub cert init` creates a private CA (ECDSA P-256 or Ed25519, 0600 key).
-- `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
-- Policy: `admin` scope over non-loopback requires a valid client cert.
+- `soloist-hub cert init` creates a private CA (ECDSA P-256, 0600 key), **name-constrained** (critical extension) to private IPs (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10, ::1, fc00::/7) and `localhost`/`.local`/`.lan`/`.home.arpa`/`.internal`. A phone that trusts it can't be fooled about any public site, even if `ca-key.pem` leaks. `cert init -host` refuses other names; a CA from before the constraints is replaced on the next `cert init` (re-install `ca.pem`).
+- M6: `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
+- M6 policy: `admin` scope over non-loopback requires a valid client cert.
 - **Until mTLS lands (M6), `admin` only counts from loopback.** From the LAN an admin token still has every other scope, but admin endpoints, `activate`/`deactivate` and the volume-step exemption answer 403/422. Manage tokens with the CLI on the host.
 
 ### Rate limits (defaults)
@@ -83,14 +83,14 @@ An identity is a token; sessions opened with a token share its buckets. Limits a
 - Commands are built from typed, validated fields (`internal/api/commands.go`): unknown commands and unexpected arguments → 400; URIs must match `spotify:(track|album|playlist|episode):<22 base62>` (`add_to_queue`: tracks only); `seek` within the track. Request bodies: JSON only, ≤ 4 KiB, unknown fields rejected.
 - Host allowlist = the names and IPs in the server certificate (`cert init -host …`); anything else → 421, audited.
 - TLS 1.3 only (`MinVersion`), HTTP/2; header/read/idle timeouts bound slow clients.
-- Quiet hours: optional window where `volume` is capped lower and only `owner` tokens can raise it.
+- Planned, not built: quiet hours, a window where `volume` is capped lower and only `admin` tokens can raise it.
 
 ## 5. Network exposure
 
-Default: **loopback only**. To use from a phone:
+Default: **loopback only**. LAN/VPN access below is opt-in. To use from a phone:
 
 1. Preferred: reach the host over **Tailscale/WireGuard**; bind the hub to the VPN interface.
-2. LAN: `soloist-hub cert init -host <LAN IP>` and `serve -listen <LAN IP>:8443` (or `0.0.0.0:8443`; the Host allowlist still only admits the cert's names), open only in firewalld's `home`/`trusted` zone:
+2. LAN: `soloist-hub cert init -host <LAN IP>` and `serve -listen 127.0.0.1:8443,<LAN IP>:8443` (a drop-in, so the IP stays out of the repo). Every listen address must be in the certificate, so `0.0.0.0`/`:8443` (all interfaces) is refused. IPv4 addresses are bound with `IP_FREEBIND`: if the address isn't up (boot before Wi-Fi, lost lease, another network), the hub still starts and the listener works once the address returns, instead of the hub crash-looping and the logger stopping with it. Open the port only in firewalld's `home`/`trusted` zone (Fedora Workstation's default zone already allows 1025-65535):
    ```bash
    sudo firewall-cmd --zone=home --add-port=8443/tcp --permanent && sudo firewall-cmd --reload
    ```
@@ -110,7 +110,7 @@ clamscan --infected soloist_release_x86_64.tar.gz
 tar -xzf soloist_release_x86_64.tar.gz && file soloist   # ELF 64-bit x86-64
 ./soloist --version                                       # note build timestamp; log the binary's sha256 too
 ```
-`soloist-hub doctor` re-checks: binary hash vs log, version, days to expiry.
+`soloist-hub doctor` (M6) will re-check: binary hash vs log, version, days to expiry.
 
 ### Sandboxed user units (`deploy/systemd/`)
 Both units run with (see the files for the exact lines):
@@ -133,7 +133,7 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 
 ## 7. Secrets handling
 - Soloist API key: stored by `soloist setup-api-key` at `~/.local/share/soloist/credentials/api_key` (Soloist writes it `0644`; `chmod 600` it — the `0700` data dir is what keeps other users out). Never as `-k` (visible in `ps`/`systemctl status`), never in shell history, never in git (`.env` is gitignored), never in logs/issue reports.
-- Web API client secret: not needed (PKCE). Refresh token: encrypted in `kv`.
+- Web API (M5): client secret not needed (PKCE); refresh token encrypted in `kv`.
 - Hub signing/CA keys: `~/.local/share/soloist-hub/tls/` `0700`/`0600`.
 - `gitleaks` runs pre-commit and in CI.
 
@@ -145,7 +145,7 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 - The terminal views (`watch`, `history`, `stats`) strip control characters from metadata (terminal escape injection).
 
 ## 9. Supply chain
-See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `govulncheck` + `osv-scanner` + `gosec` + `semgrep` + `trivy fs` + `gitleaks` in CI, Bun installs with dependency install scripts blocked (empty `trustedDependencies`) and a frozen lockfile, GitHub Actions pinned by commit SHA and audited with `zizmor`, SBOM + signed releases.
+See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `govulncheck` + `osv-scanner` + `gosec` + `semgrep` + `trivy fs` + `gitleaks` in CI, GitHub Actions pinned by commit SHA with `permissions: {}`. Planned: `zizmor` for the workflows (not wired into CI yet), Bun installs with install scripts blocked and a frozen lockfile (M4), SBOM + signed releases (M6).
 
 ## 10. Residual risks (accepted, documented)
 

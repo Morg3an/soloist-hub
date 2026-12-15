@@ -63,7 +63,8 @@ Exit criteria
 
 ## M3 — Authenticated gateway (≈ 2 weeks), core security milestone
 
-**Goal:** safe remote control.
+**Goal:** safe control from this host, and optionally from a phone over LAN/VPN (opt-in,
+`security.md` §5).
 
 Deliverables
 - HTTPS server (TLS 1.3, self-signed CA from `cert init`), Host allowlist, security headers
@@ -75,8 +76,9 @@ Deliverables
 - `security.md` reviewed against the implementation
 
 Exit criteria
-- Control playback from phone over LAN/VPN with a `control`-scoped token; same token cannot change volume beyond ceiling or call admin
+- From this host over loopback (`https://127.0.0.1:8443`), a `control`-scoped token or paired session controls playback; the same credential cannot raise volume beyond the ceiling or call admin
 - `semgrep`, `gosec`, `trivy fs` clean; manual check with `curl` + browser devtools CSRF attempt fails
+- Optional, only if LAN/VPN access is switched on: the same control check from a phone
 
 ---
 
@@ -92,7 +94,7 @@ Deliverables
 - Playwright e2e for login/pairing, controls, queue, stats; Lighthouse a11y ≥ 95
 
 Exit criteria
-- Dashboard usable on phone (360 px) and desktop; all controls work through the gateway with proper scopes
+- Dashboard usable on desktop and at phone width (360 px, ready for a phone if LAN access is ever switched on); all controls work through the gateway with proper scopes
 
 ---
 
@@ -114,7 +116,7 @@ Exit criteria
 ## M6 — Hardening & release (≈ 1 week)
 
 Deliverables
-- mTLS client certs (`cert issue|revoke`), required for admin over LAN
+- mTLS client certs (`cert issue|revoke`), required for admin over LAN (only needed if LAN access is switched on)
 - `soloist-hub doctor` (hash log, expiry countdown, unit sandbox score, port exposure check)
 - Expiry alerting (desktop notification via `notify-send`, optional ntfy/Telegram webhook)
 - Release pipeline: reproducible build, SBOM (Syft), vuln scan of SBOM (Grype), signed artifacts (cosign keyless) + SLSA provenance

@@ -115,7 +115,7 @@ kv          (key PK, value)   -- e.g. web_api refresh token (encrypted), last bu
 ```
 
 ### 3.6 Gateway API (`internal/api`)
-Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN exposure is opt-in (`serve -listen <ip>:8443`), see `security.md` §5. Errors are `{"error": "…"}`; every response has `X-Request-Id`.
+Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN exposure is opt-in (`serve -listen 127.0.0.1:8443,<ip>:8443`), see `security.md` §5. Errors are `{"error": "…"}`; every response has `X-Request-Id`.
 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
