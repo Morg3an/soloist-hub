@@ -25,6 +25,7 @@ import (
 	"soloist-hub/internal/state"
 	"soloist-hub/internal/store"
 	"soloist-hub/internal/upstream"
+	"soloist-hub/web"
 )
 
 const auditRetention = 90 * 24 * time.Hour
@@ -88,7 +89,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	go func() { _ = up.Run(ctx) }()
 	go prune(ctx, db, log)
 
-	srv := api.NewHTTPServer(addrs[0], api.New(api.Config{Hosts: hosts, Port: port, MaxVolume: *maxVolume}, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
+	srv := api.NewHTTPServer(addrs[0], api.New(api.Config{Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files()}, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
 	// The first address (loopback) is required. Any other that isn't in the certificate or
 	// can't be opened is skipped with an error, so a forgotten `cert init -host` or a VPN that
 	// isn't up yet doesn't stop the hub and its logger.

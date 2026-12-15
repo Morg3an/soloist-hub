@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -52,6 +53,7 @@ type Config struct {
 	Hosts     []string // Host header allowlist: the server certificate's names and IPs
 	Port      string   // listening port, for the Origin allowlist
 	MaxVolume int      // volume ceiling for every caller, admin included
+	Web       fs.FS    // built dashboard (web.Files()); nil serves none
 }
 
 // Server serves the API. Create it with New.
@@ -205,6 +207,7 @@ func (s *Server) Handler() http.Handler {
 	for _, rt := range routes {
 		mux.Handle(rt.pattern, s.route(rt))
 	}
+	mux.Handle("GET /", s.static())
 	return s.headers(mux)
 }
 

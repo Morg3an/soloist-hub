@@ -134,6 +134,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until M6) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
 | DELETE | `/api/v1/admin/tokens/{id}` | `admin` | revoke (ends its sessions) |
 | GET | `/api/v1/admin/audit?limit=` | `admin` | newest audit entries |
+| GET | `/`, `/assets/*`, other built files | — | the embedded dashboard (`web/dist`): public, Host-checked, `public` rate limit, **not audited**; `/assets/*` cached immutable, everything else `no-store`; no directory listings |
 
 **Command allowlist & scopes**
 
