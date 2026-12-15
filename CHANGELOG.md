@@ -1,6 +1,6 @@
 # Changelog
 
-## M4 — Dashboard (in progress)
+## M4 — Dashboard (slices done; exit check pending)
 - `web/`: Svelte 5 + Vite + TypeScript, Bun with a 7-day release cool-down and no install scripts. Pairing screen (code or `shub_` token) and Stage: cover, title, artists, live progress, play/pause/previous/next, Soloist up/down and wake-up banners, spotlight that dims on pause.
 - Live data: one `EventSource` on `/api/v1/events`; on events the dashboard re-reads `/api/v1/state` (≤ 2/s).
 - Served from the binary (`go:embed`) under `/`: public, Host-checked and rate-limited, not audited (`security.md` §4). No inline scripts or styles; the CSP is unchanged.
@@ -11,6 +11,9 @@
 - App shell: sidebar on desktop, bottom tabs on phones, hash routes, floating player bar on every view but the Stage, cover-colour tint (when the image CDN allows reading pixels), live dot, expiry banner.
 - Queue (played before / now / up next, source tags), History (filter, skipped only), Stats (Week/Month/Year, tiles, listening per day with a table view, weekday × hour heatmap, top tracks with covers, top artists), Device (connection, counters, "Stop playing here", Soloist build ring with days left, hub version and uptime, raw state). "Open in Spotify" on every row.
 - API: `GET /api/v1/stats/overview`; `/status` adds hub version and start time, upstream counters and the Soloist build from `soloist-hashes.log` (`internal/health`); history and top lists carry `uri` and `cover`. The hub re-reads the full queue (up to 80) after each Soloist queue update, which holds only 10; top lists use the same calendar-day window as the overview.
+- Access (admin, on the hub's computer only): pairing codes and access keys with scope checkboxes and a QR code, keys with revoke, signed-in browsers, audit log with a filter. Settings shows the fixed rules read-only. API: `POST /api/v1/admin/pairing-codes`, `GET /api/v1/admin/sessions`, `/status` `you` and `settings`; admin reads moved to the read rate class.
+- "Stop playing here" only appears where it works (admin on the hub's computer).
+- `make e2e`: the built dashboard against the fake Soloist in headless Firefox (pairing, controls, every view, axe-core accessibility with zero violations at 1280 and 360 px, no sideways scrolling, no console or CSP errors). `make dev`: Vite with hot reload, proxying to the running hub. ESLint in `make lint`. Figtree font, self-hosted.
 - Fix: SSE streams were reset 10 s after the last event over HTTP/2 (every browser), so the dashboard kept reconnecting; the write deadline is now cleared after each event.
 
 ## M3 — Authenticated gateway

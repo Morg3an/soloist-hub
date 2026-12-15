@@ -82,7 +82,7 @@ Exit criteria
 
 ---
 
-## M4 — Dashboard (≈ 2 weeks, can overlap M3 using a mock API)
+## M4 — Dashboard (≈ 2 weeks, can overlap M3 using a mock API) — slices done; exit check on the real hub pending
 
 **Goal:** a Spotify-feeling control room with a Soloist identity (see `ui.md`).
 
@@ -91,7 +91,7 @@ Deliverables
 - Views: Now Playing, Queue, Stats, History, Device & Health, Tokens/Security (admin), Settings
 - SSE client with reconnect + snapshot reconciliation; smooth progress via interpolation
 - Strict CSP verified, no third-party runtime requests except Spotify cover CDN
-- Playwright e2e for login/pairing, controls, queue, stats; Lighthouse a11y ≥ 95
+- e2e for login/pairing, controls, queue, stats (headless Firefox, `make e2e`); accessibility checked with axe-core, the engine behind Lighthouse's score, with zero violations instead of a ≥ 95 score
 
 Slices (each one reviewable on its own; target look: sidebar, floating player bar, Stats and Device pages as in the 2026-12-15 reference photos, under `ui.md`'s rules)
 1. Done: `web/` scaffold, embedded serving, pairing screen, Stage with play/pause/prev/next.
@@ -99,8 +99,8 @@ Slices (each one reviewable on its own; target look: sidebar, floating player ba
 3. Done: App shell + Queue: hash routes (`#/stage`, `#/queue`, …), sidebar on desktop and bottom tabs on phones, floating player bar on every view (cover, title, transport, progress, shuffle, repeat, volume), live dot in the sidebar, cover-colour gradient behind the app. Queue: "Played before" (collapsed), Now, Up next (≤ 80) with source tags, "Open in Spotify" per row.
 4. Done: Stats + History: new `read` endpoint `stats/overview` (listened, plays, skipped %, sources, minutes per day, weekday × hour heatmap), rate-limited, audited and tested for 401/403/429; covers and URIs on history and top lists. Week / Month / Year switch, "Listening per day" bars with "Show as a table", "When you listen" heatmap, top tracks and artists shelves with covers. History: list with covers, badges and filters.
 5. Done: Device & Health: `/status` gains hub version and uptime, upstream reconnects, events received and unreadable frames, Soloist version, build date and expiry (`internal/health`, read from `soloist-hashes.log`). Expiry ring gauge, warn/expired banners, "Stop playing here" (`deactivate`, admin, with a confirm step), raw state inspector.
-6. Access + Settings (admin, loopback only): "Let something in": pairing code (new admin endpoint `POST /api/v1/admin/pairing-codes`, countdown) or a script token, scope checkboxes with plain descriptions, secret shown once with a QR code; keys table with revoke; open sessions; audit log viewer. Settings shows the ceiling and thresholds read-only.
-7. Finish: Playwright e2e against `make fake-soloist` (pairing, controls, queue, stats), `make dev`, eslint, Figtree font, Lighthouse a11y ≥ 95, a 360 px pass on every view.
+6. Done: Access + Settings (admin, loopback only; hidden elsewhere): "Let something in" with a pairing code (new admin endpoint `POST /api/v1/admin/pairing-codes`, countdown, QR link for a phone) or an access key (shown once with a QR code, "I've copied it"), scope checkboxes with plain descriptions; keys table with revoke; signed-in browsers (`GET /api/v1/admin/sessions`); audit log viewer with a filter. Settings shows the ceiling and the fixed rules read-only (`/status` `settings`). Not done: audit export, ending one session without revoking its key, client certificates (M6).
+7. Done: Finish: `make e2e` (headless Firefox over WebDriver BiDi against `make fake-soloist`: pairing, controls, every view, axe-core with zero violations at 1280 and 360 px, no sideways scrolling at 360 px, no console or CSP errors; no Playwright, no browser download), `make dev` (Vite proxy to the running hub), ESLint in `make lint`, Figtree font.
 
 Not in M4: lyrics (no licensed source; never scraped), the Spotify app's own library sidebar and Connect device picker (need the Web API: see M5).
 
