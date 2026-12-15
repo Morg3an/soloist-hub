@@ -2,6 +2,7 @@
 
 ## M5 — Web API search + text control (in progress)
 - Spotify sign-in (`internal/webapi`): PKCE with the standard library, no client secret; the refresh token AES-GCM-sealed in `kv` with a key from a user-scoped systemd credential; access tokens refreshed and rotated in memory. Settings → Spotify account → Connect/Disconnect (admin, on the hub's computer). API: `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback`, `/status` `spotify`. Setup: README step 4.
+- Search: `GET /api/v1/search?q=` (`search` scope, 20/min per identity): tracks, albums, playlists and episodes, 5 each, explicit flagged; cached 60 s; Spotify's `Retry-After` honoured. The Access page offers `search` and ticks it by default.
 
 ## M4 — Dashboard
 Exit check passed 2026-12-15: every view on desktop and on a phone over LAN, pairing a phone by QR code, revoking a key from the Access page.
