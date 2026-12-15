@@ -221,6 +221,33 @@ func TestRediscoversNewPortAfterRestart(t *testing.T) {
 	expectCommand(t, s2, "get_state")
 }
 
+// queue_changed broadcasts hold ≤ 10 entries, so each one is followed by get_queue; the
+// reply (also queue_changed) must not ask again.
+func TestRefetchesQueueAfterBroadcast(t *testing.T) {
+	s := fakesoloist.New([]byte(authIn), []byte(stateF), []byte(queueF))
+	defer s.Close()
+	h := start(t, static(s.Addr))
+	next[Connected](h)
+	expectCommand(t, s, "get_queue")
+	next[QueueChanged](h) // reply to the resync
+
+	s.Broadcast([]byte(`{"type":"queue_changed","previous":[],"upcoming":[]}`))
+	if q := next[QueueChanged](h); len(q.Upcoming) != 0 {
+		t.Fatalf("want the broadcast first, got %+v", q)
+	}
+	if q := expectCommand(t, s, "get_queue"); q["limit"] != float64(queueLimit) {
+		t.Fatalf("get_queue limit = %v", q["limit"])
+	}
+	if q := next[QueueChanged](h); len(q.Upcoming) != 1 {
+		t.Fatalf("want the long list, got %+v", q)
+	}
+	select {
+	case f := <-s.Received:
+		t.Fatalf("asked again after the reply: %s", f)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestResyncOnLaterLogin(t *testing.T) {
 	s := fakesoloist.New([]byte(authOut), []byte(stateF), nil)
 	defer s.Close()

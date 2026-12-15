@@ -196,6 +196,7 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 
 	var pending *outbound // the one command awaiting command_result/error
 	var ackTimer <-chan time.Time
+	queueAsked := false // a get_queue reply is due, so the next queue_changed is that reply
 	settle := func(err error) {
 		pending.done <- err
 		pending, ackTimer = nil, nil
@@ -264,16 +265,24 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 			}
 			c.events.Add(1)
 			c.publish(ev)
-			// Never trust cached state across a (re)connect or login: ask for a full snapshot.
-			if a, ok := ev.(AuthState); ok && a.LoggedIn {
-				for _, cmd := range []command{
-					{Type: "command", Command: "get_state"},
-					{Type: "command", Command: "get_queue", Limit: queueLimit},
-				} {
-					if err := wsjson.Write(ctx, conn, cmd); err != nil {
-						return true, fmt.Errorf("send %s: %w", cmd.Command, err)
-					}
+			var ask []command
+			switch e := ev.(type) {
+			case AuthState: // never trust cached state across a (re)connect or login
+				if e.LoggedIn {
+					ask = []command{{Type: "command", Command: "get_state"}, {Type: "command", Command: "get_queue", Limit: queueLimit}}
 				}
+			case QueueChanged: // Soloist's own broadcast holds ≤ 10 entries: fetch the long list
+				if queueAsked {
+					queueAsked = false
+				} else {
+					ask = []command{{Type: "command", Command: "get_queue", Limit: queueLimit}}
+				}
+			}
+			for _, cmd := range ask {
+				if err := wsjson.Write(ctx, conn, cmd); err != nil {
+					return true, fmt.Errorf("send %s: %w", cmd.Command, err)
+				}
+				queueAsked = queueAsked || cmd.Command == "get_queue"
 			}
 		}
 	}
