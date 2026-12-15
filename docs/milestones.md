@@ -109,7 +109,7 @@ Exit criteria
 
 ---
 
-## M5 — Web API search + text control (≈ 1–2 weeks)
+## M5 — Web API search + text control (≈ 1–2 weeks) — done
 
 **Goal:** "type what you want to hear".
 
@@ -118,14 +118,15 @@ Deliverables
 - `internal/intent`: deterministic grammar + tests
 - Endpoints `search`, `intent`; dashboard command bar (`/` or `Ctrl+K`)
 - Rate limiting + caching for Web API calls
-- Library view (optional, `playlist-read-private`, `user-library-read`): your playlists and saved albums, "play" and "Open in Spotify" on each
+- Library view (`playlist-read-private`, `user-library-read`): your playlists and saved albums, "play" and "Open in Spotify" on each
 
 Slices
 1. Done: Spotify sign-in: `internal/webapi` (PKCE, sealed refresh token in `kv`, access token refresh with rotation), `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback` (loopback, single-use state), `/status` `spotify`, Settings "Spotify account" with Connect/Disconnect, README setup (systemd credential + drop-in).
 2. Done: Search: `GET /api/v1/search` (`search` scope, 20/min, 60 s cache, `Retry-After`), offered as a scope on the Access page. API and `curl` only; the UI comes with the command bar.
 3. Done: Intent: `internal/intent` grammar and `POST /api/v1/intent`.
 4. Done: Command bar on the dashboard (`/`, Ctrl+K, phone search button; live search, Enter runs `/intent`), playlist covers from Spotify's other image CDNs allowed by the CSP.
-5. After the exit check: Library view (your playlists and saved albums, with Play); needs Connect Spotify again for `playlist-read-private` and `user-library-read`.
+Exit check passed 2026-12-16: "play <album>", "queue <track>", "volume 30" and "next" from the command bar and from `curl` on the real hub.
+5. Done: Library view: `GET /api/v1/library/playlists|albums` (`search` scope, search/intent rate class, 50 per page), a sixth tab with a filter and Show more; sign-in asks for `playlist-read-private` and `user-library-read` (Connect Spotify again once). Decided 2026-12-16: `search` scope, sixth phone tab, 50 at a time, playlists + saved albums + filter (no saved podcasts).
 
 Decided 2026-12-15 (answers to the slice 2–5 questions):
 - Search shows tracks, albums, playlists and episodes (no artists: Soloist can't play one), 5 per kind, no market filter (everything in the catalogue; a region-locked result fails at Play with Soloist's error). Explicit results are shown with an E badge. The search text is stored in the audit log.

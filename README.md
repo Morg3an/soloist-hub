@@ -16,7 +16,7 @@ it, and everything else talks to soloist-hub.
 | M2 Listening logger | done | Local listening history in SQLite: `history`, `stats`, `data export/purge` |
 | M3 Gateway | done | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
 | M4 Dashboard | done | Embedded web dashboard (desktop, phone-width ready) |
-| M5 Search & text control | slices done; exit check pending | "play <album>", "queue <track>" via the Spotify Web API |
+| M5 Search & text control | done | "play <album>", "queue <track>" via the Spotify Web API |
 | M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
 
 Details: [`docs/milestones.md`](docs/milestones.md).
