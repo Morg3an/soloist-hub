@@ -8,7 +8,7 @@ GO ?= go
 export GOTOOLCHAIN ?= auto
 export PATH := $(shell GOTOOLCHAIN=auto $(GO) env GOROOT)/bin:$(shell $(GO) env GOPATH)/bin:$(PATH)
 
-.PHONY: build web fake-soloist test lint sec tools deps-update
+.PHONY: build web fake-soloist dev e2e test lint sec tools deps-update
 
 build: web
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/soloist-hub ./cmd/soloist-hub
@@ -21,6 +21,16 @@ web:
 fake-soloist:
 	$(GO) run ./cmd/fake-soloist
 
+# Vite with hot reload on http://localhost:5173, proxying /api to a running hub (the systemd
+# service by default; HUB_URL / HUB_CA for another). Pair the page with `soloist-hub pair`.
+dev:
+	cd web && bun install --frozen-lockfile && bun run dev
+
+# The built dashboard against the fake Soloist in headless Firefox (web/e2e/e2e.ts).
+e2e: build
+	CGO_ENABLED=0 $(GO) build -o bin/fake-soloist ./cmd/fake-soloist
+	cd web && bun run e2e
+
 # -race needs cgo (gcc), so it is the one place CGO_ENABLED isn't forced to 0.
 test:
 	$(GO) test -race ./...
@@ -31,7 +41,7 @@ lint:
 	$(GO) vet ./...
 	staticcheck ./...
 	golangci-lint run
-	cd web && bun run check && bun run format
+	cd web && bun run check && bun run lint && bun run format
 
 sec:
 	govulncheck ./...

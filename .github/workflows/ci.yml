@@ -29,5 +29,6 @@ jobs:
       - run: make tools
       - run: make build # web (bun install --frozen-lockfile) + go
       - run: make test
+      - run: make e2e # dashboard in headless Firefox (preinstalled on ubuntu-latest) against the fake Soloist
       - run: make lint # gofumpt, vet, staticcheck, golangci-lint, svelte-check, prettier
       - run: make sec # govulncheck, gosec, osv-scanner, semgrep, trivy, gitleaks, bun audit

@@ -14,22 +14,22 @@ Read `docs/architecture.md` and `docs/security.md` before changing anything non-
 - Go **1.27.x** (latest patch), cgo disabled (`CGO_ENABLED=0`)
 - SQLite via `modernc.org/sqlite`; WebSockets via `github.com/coder/websocket`
 - Frontend: Svelte 5 + Vite + TypeScript in `web/`, built to `web/dist`, embedded with `go:embed`
-- Bun for the frontend only (package manager + scripts; `bun.lock` committed). Node LTS only for Playwright.
+- Bun for the frontend only (package manager + scripts; `bun.lock` committed). No Node needed: e2e drives the system Firefox over WebDriver BiDi.
 - Never add a package to `trustedDependencies` (allows install scripts) without a reviewed PR.
 
 ## Commands
 ```bash
-make dev          # run hub against local Soloist + vite dev server with proxy
+make dev          # vite dev server on http://localhost:5173, /api proxied to the running hub (HUB_URL/HUB_CA)
 make build        # web build + go build → ./bin/soloist-hub
 make test         # go test -race ./... && (cd web && bun run test)
-make e2e          # Playwright against a fake Soloist
+make e2e          # built dashboard vs a fake Soloist in headless Firefox: flows, axe a11y, 360 px, CSP
 make lint         # gofumpt check, go vet, staticcheck, golangci-lint, eslint, svelte-check, prettier
 make sec          # govulncheck, gosec, osv-scanner, semgrep, trivy fs, gitleaks, bun audit
 make deps-update  # see docs/dependencies_and_plugins.md
 make tools        # install pinned dev tools from tools/versions.env (also used by CI)
 make fake-soloist # start the fake Soloist WS for local work without Spotify
 ```
-`make fake-soloist` and the web parts of `build`/`lint`/`test`/`sec` exist; `make dev` and `e2e` come later in M4. `make test` needs gcc (`-race` requires cgo).
+`make test` needs gcc (`-race` requires cgo); `make e2e` needs Firefox.
 A change is **not done** until `make lint test sec` passes.
 
 ## Repository map
