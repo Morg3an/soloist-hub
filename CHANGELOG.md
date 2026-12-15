@@ -6,6 +6,9 @@
 - Served from the binary (`go:embed`) under `/`: public, Host-checked and rate-limited, not audited (`security.md` §4). No inline scripts or styles; the CSP is unchanged.
 - `make build` builds the dashboard first; `make test/lint/sec` add vitest, svelte-check, prettier, semgrep `p/typescript` and `bun audit`; CI installs Bun from `web/.bun-version`.
 - `make fake-soloist` (`cmd/fake-soloist`) replays a scrubbed recording for dashboard work without Spotify.
+- Stage controls: seek, volume (ceiling tick from `/status` `max_volume`, rises ≤ 20 per step), shuffle, repeat (two commands in Soloist's order), keyboard shortcuts; buttons follow Soloist's `available_actions`.
+- "Open in Spotify": opens the track on `open.spotify.com`, built only from a validated URI, in a new tab without opener or referrer.
+- Fix: SSE streams were reset 10 s after the last event over HTTP/2 (every browser), so the dashboard kept reconnecting; the write deadline is now cleared after each event.
 
 ## M3 — Authenticated gateway
 Exit check passed 2026-12-15: loopback token and paired-session control, volume ceiling, admin refused, CSRF/cross-site attempts refused in Firefox, plus the optional phone check over LAN.

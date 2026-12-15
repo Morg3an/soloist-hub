@@ -30,6 +30,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const getState = () => call<Snapshot>("GET", "/state");
 
+export const getStatus = () => call<{ max_volume: number }>("GET", "/status");
+
 export const command = (name: string, args?: Record<string, unknown>) =>
   call<unknown>("POST", "/commands", args ? { command: name, args } : { command: name });
 
@@ -65,6 +67,8 @@ export function explain(e: unknown): string {
       return e.message.includes("CSRF")
         ? "This browser's sign-in is incomplete. Sign out and pair again."
         : "Your access key can't do that.";
+    case 422:
+      return "The volume can't go that high from here.";
     case 429:
       return "Too many requests. Wait a moment and try again.";
     case 503:

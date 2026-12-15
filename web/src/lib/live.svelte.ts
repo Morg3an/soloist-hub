@@ -1,4 +1,4 @@
-import { ApiError, getState } from "./api";
+import { ApiError, getState, getStatus } from "./api";
 import type { Snapshot } from "./types";
 
 // Shared live state: one EventSource feeds it, every view reads it.
@@ -6,6 +6,7 @@ export const live = $state({
   snap: null as Snapshot | null,
   signedIn: null as boolean | null, // null until the first answer
   stream: "connecting" as "live" | "connecting",
+  maxVolume: 100, // the hub's ceiling, from /status
 });
 
 // Events the hub relays from Soloist. The UI doesn't patch the snapshot from them: it
@@ -52,6 +53,10 @@ function soon() {
 
 export function start(): void {
   stop();
+  getStatus().then(
+    (s) => (live.maxVolume = s.max_volume),
+    () => {}, // the slider then stops at 100 and the hub's 422 explains
+  );
   es = new EventSource("/api/v1/events");
   es.addEventListener("snapshot", (e) => {
     live.snap = JSON.parse((e as MessageEvent<string>).data) as Snapshot;

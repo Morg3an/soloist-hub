@@ -24,4 +24,8 @@ export interface Snapshot {
   item: Entity;
   position: Position;
   volume: number;
+  options: { shuffle: boolean; repeat: Repeat };
+  available_actions: Record<string, { step_ms?: number }> | null;
 }
+
+export type Repeat = "off" | "context" | "track";
