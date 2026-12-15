@@ -34,15 +34,20 @@ func cert(_ context.Context, args []string, stdout, stderr io.Writer) error {
 	if *hosts != "" {
 		list = strings.Split(*hosts, ",")
 	}
-	if err := auth.InitCerts(*dir, list, time.Now()); err != nil {
+	newCA, err := auth.InitCerts(*dir, list, time.Now())
+	if err != nil {
 		return err
 	}
 	_, names, err := auth.LoadServer(*dir)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "server certificate for %s\ntrust this CA on your devices: %s\n",
-		strings.Join(names, ", "), filepath.Join(*dir, auth.CAFile))
+	trust := "trust this CA on your devices"
+	if newCA {
+		trust = "NEW CA: (re)install it on your devices and remove any older soloist-hub CA"
+	}
+	_, err = fmt.Fprintf(stdout, "server certificate for %s\n%s: %s\n",
+		strings.Join(names, ", "), trust, filepath.Join(*dir, auth.CAFile))
 	return err
 }
 

@@ -2,7 +2,9 @@ package auth
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/x509"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,17 +62,18 @@ func TestValidName(t *testing.T) {
 func TestCerts(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tls")
 	now := time.Now()
-	if err := InitCerts(dir, []string{"192.168.1.10", "Hub.lan"}, now); err != nil {
-		t.Fatal(err)
+	if newCA, err := InitCerts(dir, []string{"192.168.1.10", "Hub.lan"}, now); err != nil || !newCA {
+		t.Fatal(newCA, err)
 	}
-	for _, bad := range []string{"*.lan", "hub.lan:8443", "-x.lan", "a..b"} {
-		if err := InitCerts(dir, []string{bad}, now); err == nil {
+	// Malformed, and outside what the name-constrained CA may vouch for.
+	for _, bad := range []string{"*.lan", "hub.lan:8443", "-x.lan", "a..b", "8.8.8.8", "bank.example", "lan.evil.com", "192.169.0.1", "2001:db8::1"} {
+		if _, err := InitCerts(dir, []string{bad}, now); err == nil {
 			t.Errorf("host %q accepted", bad)
 		}
 	}
 	caBefore, _ := os.ReadFile(filepath.Join(dir, CAFile))
-	if err := InitCerts(dir, []string{"192.168.1.10", "hub.lan", "10.0.0.5"}, now); err != nil {
-		t.Fatal(err)
+	if newCA, err := InitCerts(dir, []string{"192.168.1.10", "hub.lan", "10.0.0.5", "100.101.102.103", "fd7a:115c:a1e0::1", "hub.home.arpa"}, now); err != nil || newCA {
+		t.Fatal(newCA, err)
 	}
 	caAfter, _ := os.ReadFile(filepath.Join(dir, CAFile))
 	if !bytes.Equal(caBefore, caAfter) {
@@ -88,7 +91,7 @@ func TestCerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(hosts)
-	if want := []string{"10.0.0.5", "127.0.0.1", "192.168.1.10", "::1", "hub.lan", "localhost"}; !slices.Equal(hosts, want) {
+	if want := []string{"10.0.0.5", "100.101.102.103", "127.0.0.1", "192.168.1.10", "::1", "fd7a:115c:a1e0::1", "hub.home.arpa", "hub.lan", "localhost"}; !slices.Equal(hosts, want) {
 		t.Fatalf("hosts %v, want %v", hosts, want)
 	}
 	pool := x509.NewCertPool()
@@ -101,4 +104,48 @@ func TestCerts(t *testing.T) {
 	if cert.Leaf.NotAfter.Sub(now) > 398*24*time.Hour {
 		t.Error("server cert lives longer than 398 days")
 	}
+
+	// The CA itself refuses to vouch for public names, whatever signs with its key.
+	ca, caKey, err := loadPair(must(os.OpenRoot(dir)), CAFile, caKeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ca.PermittedIPRanges) != 7 || len(ca.PermittedDNSDomains) != 5 {
+		t.Fatalf("constraints: %v %v", ca.PermittedIPRanges, ca.PermittedDNSDomains)
+	}
+	for _, h := range []string{"bank.example", "8.8.8.8"} {
+		tmpl := &x509.Certificate{SerialNumber: serial(), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+		if ip := net.ParseIP(h); ip != nil {
+			tmpl.IPAddresses = []net.IP{ip}
+		} else {
+			tmpl.DNSNames = []string{h}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &caKey.PublicKey, caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged, _ := x509.ParseCertificate(der)
+		if _, err := forged.Verify(x509.VerifyOptions{Roots: pool, DNSName: h}); err == nil {
+			t.Errorf("CA vouches for %s", h)
+		}
+	}
+
+	// A CA from before name constraints is replaced on the next init.
+	old := filepath.Join(t.TempDir(), "tls")
+	root := must(os.OpenRoot(must(old, os.MkdirAll(old, 0o700))))
+	tmpl := &x509.Certificate{SerialNumber: serial(), NotBefore: now, NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &caKey.PublicKey, caKey)
+	if err := writePair(root, CAFile, caKeyFile, der, caKey); err != nil {
+		t.Fatal(err)
+	}
+	if newCA, err := InitCerts(old, nil, now); err != nil || !newCA {
+		t.Fatalf("unconstrained CA kept: %v %v", newCA, err)
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

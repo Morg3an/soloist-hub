@@ -3,12 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"soloist-hub/internal/auth"
 )
 
 // syncBuf is a log buffer the test can read while serve writes to it.
@@ -21,42 +27,85 @@ func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(
 
 func (s *syncBuf) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
-// serve must start without `cert init` (it makes a loopback certificate) and exit cleanly
-// on cancel, even though Soloist is unreachable.
-func TestServeCreatesCertAndStops(t *testing.T) {
-	dir := t.TempDir()
+// runServe starts serve (Soloist unreachable) and waits until it is serving. stop cancels it
+// and fails the test unless it exits cleanly.
+func runServe(t *testing.T, dir string, listen string) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	var logs syncBuf
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, []string{
 			"-ws", "127.0.0.1:1", "-db", filepath.Join(dir, "hub.db"),
-			"-tls-dir", filepath.Join(dir, "tls"), "-listen", "127.0.0.1:0",
+			"-tls-dir", filepath.Join(dir, "tls"), "-listen", listen,
 		}, &logs)
 	}()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if strings.Contains(logs.String(), "soloist-hub serving") {
-			break
-		}
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logs.String(), "soloist-hub serving"); time.Sleep(20 * time.Millisecond) {
 		select {
 		case err := <-done:
-			t.Fatalf("serve exited early: %v", err)
+			t.Fatalf("serve exited early: %v\n%s", err, logs.String())
 		default:
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("serve did not start:\n%s", logs.String())
 		}
 	}
+	return func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("serve: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("serve did not stop")
+		}
+	}
+}
+
+// serve must start without `cert init` (it makes a loopback certificate) and exit cleanly.
+func TestServeCreatesCertAndStops(t *testing.T) {
+	dir := t.TempDir()
+	stop := runServe(t, dir, "127.0.0.1:0")
 	if _, err := os.Stat(filepath.Join(dir, "tls", "ca.pem")); err != nil {
 		t.Fatalf("no certificate created: %v", err)
 	}
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("serve: %v", err)
+	stop()
+}
+
+// A LAN address that isn't up (Wi-Fi not connected yet, another network) must not stop the
+// hub: loopback keeps serving.
+func TestServeLoopbackPlusAbsentLANAddress(t *testing.T) {
+	dir := t.TempDir()
+	const lan = "10.255.255.1" // private, not on any test machine
+	if _, err := auth.InitCerts(filepath.Join(dir, "tls"), []string{lan}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	_ = l.Close()
+
+	for _, bad := range []string{"127.0.0.1:" + port + ",10.255.255.1:1", ":" + port, "192.168.77.77:" + port, "nope"} {
+		if err := serve(context.Background(), []string{"-ws", "127.0.0.1:1", "-db", filepath.Join(dir, "hub.db"), "-tls-dir", filepath.Join(dir, "tls"), "-listen", bad}, &bytes.Buffer{}); err == nil {
+			t.Errorf("-listen %q accepted", bad)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("serve did not stop")
+	}
+
+	stop := runServe(t, dir, "127.0.0.1:"+port+","+lan+":"+port)
+	defer stop()
+	pool := x509.NewCertPool()
+	ca, _ := os.ReadFile(filepath.Join(dir, "tls", "ca.pem"))
+	pool.AppendCertsFromPEM(ca)
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}, Timeout: 5 * time.Second}
+	resp, err := c.Get("https://127.0.0.1:" + port + "/api/v1/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("health over loopback: %d", resp.StatusCode)
 	}
 }

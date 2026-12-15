@@ -616,7 +616,7 @@ func TestSSE(t *testing.T) {
 
 func TestTLSOnly13(t *testing.T) {
 	dir := t.TempDir()
-	if err := auth.InitCerts(dir, nil, time.Now()); err != nil {
+	if _, err := auth.InitCerts(dir, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	cert, _, err := auth.LoadServer(dir)

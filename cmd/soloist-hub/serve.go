@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 	"time"
 
 	"soloist-hub/internal/api"
@@ -33,7 +36,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	ws := fs.String("ws", "", "Soloist WebSocket `addr:port` (loopback only); default: read ws.addr/ws.port from -data-dir")
 	dataDir := fs.String("data-dir", defaultSoloistDataDir(), "Soloist data directory")
 	dbPath := fs.String("db", defaultDBPath(), "hub database")
-	listen := fs.String("listen", "127.0.0.1:8443", "HTTPS `addr:port`; LAN exposure is opt-in, see docs/security.md §5")
+	listen := fs.String("listen", "127.0.0.1:8443", "HTTPS `addr:port[,addr:port...]`, one port; LAN exposure is opt-in, see docs/security.md §5")
 	tlsDir := fs.String("tls-dir", defaultTLSDir(), "TLS directory (soloist-hub cert init)")
 	maxVolume := fs.Int("max-volume", 80, "volume ceiling for every caller (0-100)")
 	if err := fs.Parse(args); err != nil {
@@ -44,9 +47,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	if *maxVolume < 0 || *maxVolume > 100 {
 		return errors.New("-max-volume must be 0-100")
 	}
-	_, port, err := net.SplitHostPort(*listen)
+	addrs, port, err := listenAddrs(*listen)
 	if err != nil {
-		return fmt.Errorf("-listen: %w", err)
+		return err
 	}
 	resolve, err := upstream.Resolver(*ws, *dataDir)
 	if err != nil {
@@ -56,7 +59,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	// No certificate yet (first start, or `cert init` skipped on upgrade): make a loopback-only
 	// one, as `cert init` without -host would, rather than exit and stop the logger with us.
 	if _, err := os.Stat(filepath.Join(*tlsDir, "server.pem")); errors.Is(err, os.ErrNotExist) {
-		if err := auth.InitCerts(*tlsDir, nil, time.Now()); err != nil {
+		if _, err := auth.InitCerts(*tlsDir, nil, time.Now()); err != nil {
 			return err
 		}
 		log.Warn("created a loopback-only certificate; run `soloist-hub cert init -host ...` for LAN access", "ca", filepath.Join(*tlsDir, auth.CAFile))
@@ -64,6 +67,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	cert, hosts, err := auth.LoadServer(*tlsDir)
 	if err != nil {
 		return err
+	}
+	for _, a := range addrs { // also refuses ":8443" (every interface): not a cert name
+		if h, _, _ := net.SplitHostPort(a); !slices.Contains(hosts, h) {
+			return fmt.Errorf("-listen %s: %s is not in the TLS certificate; run `soloist-hub cert init -host %s`", a, h, h)
+		}
 	}
 	db, err := store.Open(ctx, *dbPath)
 	if err != nil {
@@ -84,14 +92,26 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	go func() { _ = up.Run(ctx) }()
 	go prune(ctx, db, log)
 
-	srv := api.NewHTTPServer(*listen, api.New(api.Config{Hosts: hosts, Port: port, MaxVolume: *maxVolume}, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
-	ln, err := net.Listen("tcp", *listen)
-	if err != nil {
-		return err
+	srv := api.NewHTTPServer(addrs[0], api.New(api.Config{Hosts: hosts, Port: port, MaxVolume: *maxVolume}, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
+	lc := net.ListenConfig{Control: freebind}
+	var lns []net.Listener
+	for _, a := range addrs {
+		ln, err := lc.Listen(ctx, "tcp", a)
+		if err != nil {
+			for _, l := range lns {
+				_ = l.Close()
+			}
+			return err
+		}
+		lns = append(lns, ln)
 	}
-	srvErr := make(chan error, 1)
-	go func() { srvErr <- srv.ServeTLS(ln, "", "") }()
-	log.Info("soloist-hub serving", "db", *dbPath, "listen", ln.Addr().String(), "hosts", hosts, "max_volume", *maxVolume)
+	srvErr := make(chan error, len(lns))
+	var bound []string
+	for _, ln := range lns {
+		go func() { srvErr <- srv.ServeTLS(ln, "", "") }()
+		bound = append(bound, ln.Addr().String())
+	}
+	log.Info("soloist-hub serving", "db", *dbPath, "listen", bound, "hosts", hosts, "max_volume", *maxVolume)
 
 	select {
 	case err = <-srvErr:
@@ -107,6 +127,39 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		err = nil
 	}
 	return err
+}
+
+// listenAddrs splits -listen into addresses that share one port (the Origin allowlist
+// is built from it).
+func listenAddrs(list string) (addrs []string, port string, err error) {
+	for i, a := range strings.Split(list, ",") {
+		h, p, err := net.SplitHostPort(strings.TrimSpace(a))
+		if err != nil {
+			return nil, "", fmt.Errorf("-listen: %w", err)
+		}
+		if i > 0 && p != port {
+			return nil, "", errors.New("-listen: all addresses must use the same port")
+		}
+		port = p
+		addrs = append(addrs, net.JoinHostPort(h, p))
+	}
+	return addrs, port, nil
+}
+
+// freebind lets the hub listen on an IPv4 LAN address that isn't up yet (started before
+// Wi-Fi, DHCP lease lost, laptop on another network): instead of failing, and stopping the
+// logger with it, the listener starts working when the address comes back.
+func freebind(network, _ string, c syscall.RawConn) error {
+	if network != "tcp4" {
+		return nil
+	}
+	var serr error
+	if err := c.Control(func(fd uintptr) {
+		serr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_FREEBIND, 1)
+	}); err != nil {
+		return err
+	}
+	return serr
 }
 
 // prune keeps the audit log at 90 days and drops expired sessions and pairing codes,

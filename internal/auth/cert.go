@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,9 +31,38 @@ const (
 // Server certs stay under Apple's 398-day limit for TLS server certificates.
 const serverValidity = 397 * 24 * time.Hour
 
+// The CA is name-constrained to private addresses and local names, so a phone that trusts
+// it can't be fooled about any public site even if ca-key.pem is stolen.
+var (
+	permittedDomains = []string{"localhost", "local", "lan", "home.arpa", "internal"}
+	permittedNets    = cidrs("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+		"100.64.0.0/10", "::1/128", "fc00::/7") // 100.64/10 and fc00::/7 cover Tailscale-style VPNs
+)
+
+// cidrs parses constant ranges; TestCerts checks every one of them made it.
+func cidrs(list ...string) []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range list {
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// permitted reports whether the CA may vouch for host (an IP or a DNS name).
+func permitted(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return slices.ContainsFunc(permittedNets, func(n *net.IPNet) bool { return n.Contains(ip) })
+	}
+	return slices.ContainsFunc(permittedDomains, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) })
+}
+
 // InitCerts creates the private CA (once) and (re)issues the server certificate for hosts
 // plus 127.0.0.1, ::1 and localhost. The certificate's names are also the Host allowlist.
-func InitCerts(dir string, hosts []string, now time.Time) error {
+// newCA reports that a CA was created, so devices must (re-)install ca.pem; a CA from
+// before name constraints is replaced.
+func InitCerts(dir string, hosts []string, now time.Time) (newCA bool, err error) {
 	names := []string{"127.0.0.1", "::1", "localhost"}
 	for _, h := range hosts {
 		h = strings.ToLower(strings.TrimSpace(h))
@@ -40,30 +70,34 @@ func InitCerts(dir string, hosts []string, now time.Time) error {
 			continue
 		}
 		if net.ParseIP(h) == nil && !validDNSName(h) {
-			return fmt.Errorf("host %q: want an IP address or DNS name (no port, no wildcard)", h)
+			return false, fmt.Errorf("host %q: want an IP address or DNS name (no port, no wildcard)", h)
+		}
+		if !permitted(h) {
+			return false, fmt.Errorf("host %q: want a private IP (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) or a .local/.lan/.home.arpa/.internal name", h)
 		}
 		names = append(names, h)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return false, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer root.Close()
 
 	ca, caKey, err := loadPair(root, CAFile, caKeyFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		ca, caKey, err = newCA(root, now)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(ca.PermittedIPRanges) == 0) {
+		newCA = true
+		ca, caKey, err = createCA(root, now)
 	}
 	if err != nil {
-		return fmt.Errorf("CA: %w", err)
+		return false, fmt.Errorf("CA: %w", err)
 	}
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return err
+		return false, err
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial(),
@@ -82,9 +116,9 @@ func InitCerts(dir string, hosts []string, now time.Time) error {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return writePair(root, serverFile, serverKeyFile, der, key)
+	return newCA, writePair(root, serverFile, serverKeyFile, der, key)
 }
 
 // LoadServer returns the server certificate and the host names/IPs it is valid for.
@@ -101,7 +135,7 @@ func LoadServer(dir string) (tls.Certificate, []string, error) {
 	return cert, hosts, nil
 }
 
-func newCA(root *os.Root, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+func createCA(root *os.Root, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -115,6 +149,10 @@ func newCA(root *os.Root, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, 
 		BasicConstraintsValid: true,
 		MaxPathLenZero:        true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		// RFC 5280 wants name constraints critical; Go sets that for all of them with this flag.
+		PermittedDNSDomainsCritical: true,
+		PermittedDNSDomains:         permittedDomains,
+		PermittedIPRanges:           permittedNets,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
