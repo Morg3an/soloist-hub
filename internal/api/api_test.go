@@ -220,7 +220,7 @@ func TestEveryRoute(t *testing.T) {
 			if !got429 {
 				t.Fatal("never rate-limited")
 			}
-			log, err := e.db.AuditLog(context.Background(), 1000)
+			log, err := e.db.AuditLog(context.Background(), 1000, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -260,7 +260,7 @@ func TestHostAllowlistAndHeaders(t *testing.T) {
 			t.Errorf("%s = %q, want it to contain %q", k, got, want)
 		}
 	}
-	log, _ := e.db.AuditLog(context.Background(), 100)
+	log, _ := e.db.AuditLog(context.Background(), 100, false)
 	var rejected int
 	for _, a := range log {
 		if a.Target == "host" && a.Result == "421" {
@@ -494,7 +494,7 @@ func TestCommands(t *testing.T) {
 		t.Fatalf("not confirmed: %s", w.Body)
 	}
 
-	log, _ := e.db.AuditLog(context.Background(), 1000)
+	log, _ := e.db.AuditLog(context.Background(), 1000, false)
 	var refused, confirmed bool
 	for _, a := range log {
 		refused = refused || (a.Target == "get_state" && a.Result == "400")
@@ -766,7 +766,7 @@ func TestAdminPairingCodesAndSessions(t *testing.T) {
 	if len(pc.URLs) != 1 || pc.URLs[0] != "https://hub.lan:8443/#/pair/"+pc.Code {
 		t.Fatalf("urls %v", pc.URLs)
 	}
-	log, _ := e.db.AuditLog(context.Background(), 10)
+	log, _ := e.db.AuditLog(context.Background(), 10, false)
 	if b, _ := json.Marshal(log); strings.Contains(string(b), pc.Code) || !strings.Contains(string(b), "control,read") {
 		t.Fatalf("audit log leaks the code or misses the scopes: %s", b)
 	}

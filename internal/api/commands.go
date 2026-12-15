@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"time"
 
 	"soloist-hub/internal/auth"
@@ -173,7 +174,7 @@ func (s *Server) buildCommand(q *req, name string, spec commandSpec, a commandAr
 			return upstream.Command{}, http.StatusUnprocessableEntity, "volume above the hub's ceiling"
 		}
 		if v-snap.Volume > maxVolumeStep && !q.id.can(auth.Admin) {
-			return upstream.Command{}, http.StatusUnprocessableEntity, "volume step larger than 20"
+			return upstream.Command{}, http.StatusUnprocessableEntity, "volume step larger than " + strconv.Itoa(maxVolumeStep)
 		}
 	}
 	return cmd, 0, ""

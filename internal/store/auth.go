@@ -270,10 +270,11 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 	return nil
 }
 
-// AuditLog returns the newest entries first.
-func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
+// AuditLog returns the newest entries first. changesOnly leaves out successful reads (most
+// of the log: every dashboard page load is audited); failed reads stay, they may be probes.
+func (s *Store) AuditLog(ctx context.Context, limit int, changesOnly bool) ([]AuditEntry, error) {
 	rs, err := s.db.QueryContext(ctx, `SELECT at, actor, actor_kind, action, target, args_json, result, ip
-		FROM audit_log ORDER BY id DESC LIMIT ?`, limit)
+		FROM audit_log WHERE NOT (? AND action LIKE 'GET %' AND result LIKE '2%') ORDER BY id DESC LIMIT ?`, changesOnly, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read audit log: %w", err)
 	}

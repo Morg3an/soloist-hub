@@ -134,7 +134,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | DELETE | `/api/v1/session` | any | log out |
 | GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until M6) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
 | DELETE | `/api/v1/admin/tokens/{id}` | `admin` | revoke (ends its sessions) |
-| GET | `/api/v1/admin/audit?limit=` | `admin` | newest audit entries |
+| GET | `/api/v1/admin/audit?limit=&changes=1` | `admin` | newest audit entries; `changes=1` leaves out successful reads (`GET` with a 2xx result), which are most of the log |
 | POST | `/api/v1/admin/pairing-codes` | `admin` | `{"scopes"}` → a single-use code (5 min) and `urls`: the hub's non-loopback addresses with the code after `#/pair/`, for a QR code. The code is never audited, only its scopes |
 | GET | `/api/v1/admin/sessions` | `admin` | signed-in browsers that still work (name, browser, IP, last seen, `current`), by the same rule as sign-in |
 

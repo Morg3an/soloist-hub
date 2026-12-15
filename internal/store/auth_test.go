@@ -163,7 +163,7 @@ func TestAuditAppendOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	log, err := s.AuditLog(ctx, 10)
+	log, err := s.AuditLog(ctx, 10, false)
 	if err != nil || len(log) != 2 || log[0].Target != "pause" || log[0].Args["volume"] != float64(3) {
 		t.Fatalf("AuditLog = %+v, %v", log, err)
 	}
@@ -175,5 +175,30 @@ func TestAuditAppendOnly(t *testing.T) {
 	}
 	if n, err := s.PruneAudit(ctx, now.Add(-90*24*time.Hour)); err != nil || n != 1 {
 		t.Fatalf("PruneAudit = %d, %v", n, err)
+	}
+}
+
+func TestAuditLogChangesOnly(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	for i, e := range []struct{ action, result string }{
+		{"POST /api/v1/commands", "202"}, // a change: kept
+		{"GET /api/v1/state", "200"},     // a successful read: left out
+		{"GET /api/v1/state", "401"},     // a failed read: kept
+		{"token create", "ok"},           // CLI: kept
+		{"GET /api/v1/admin/tokens", "204"},
+	} {
+		if err := s.Audit(ctx, AuditEntry{At: time.UnixMilli(int64(i)), Action: e.action, Result: e.result}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		changes bool
+		want    int
+	}{{false, 5}, {true, 3}} {
+		log, err := s.AuditLog(ctx, 10, tc.changes)
+		if err != nil || len(log) != tc.want {
+			t.Errorf("AuditLog(changes=%v) = %d entries, %v; want %d", tc.changes, len(log), err, tc.want)
+		}
 	}
 }

@@ -146,10 +146,7 @@ func (s *Server) top(q *req, fn func(context.Context, time.Time, int) ([]store.T
 	if !ok {
 		return
 	}
-	// Calendar days in the hub's zone, today included: the same window as overview.
-	t := q.now.In(time.Local)
-	since := time.Date(t.Year(), t.Month(), t.Day()-(days-1), 0, 0, 0, 0, time.Local)
-	tops, err := fn(q.r.Context(), since, limit)
+	tops, err := fn(q.r.Context(), store.FirstDay(q.now, days, time.Local), limit)
 	if err != nil {
 		s.internal(q, err)
 		return
@@ -236,7 +233,7 @@ func (s *Server) createSession(q *req) {
 	sess.CSRFHash = csrfHash
 	ua := q.r.UserAgent()
 	if len(ua) > 256 {
-		ua = ua[:256]
+		ua = strings.ToValidUTF8(ua[:256], "") // drops a character cut in half
 	}
 	if _, err := s.db.CreateSession(ctx, hash, sess, ua, q.ip, q.now); err != nil {
 		s.internal(q, err)
@@ -349,7 +346,7 @@ func (s *Server) auditLog(q *req) {
 	if !ok {
 		return
 	}
-	entries, err := s.db.AuditLog(q.r.Context(), limit)
+	entries, err := s.db.AuditLog(q.r.Context(), limit, q.r.URL.Query().Get("changes") == "1")
 	if err != nil {
 		s.internal(q, err)
 		return

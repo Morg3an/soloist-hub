@@ -79,7 +79,7 @@ func stats(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	since := time.Now().AddDate(0, 0, -*days)
+	since := store.FirstDay(time.Now(), *days, time.Local) // calendar days, as on the dashboard
 	tracks, err := db.TopTracks(ctx, since, *limit)
 	if err != nil {
 		return err
@@ -93,7 +93,7 @@ func stats(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		head string
 		rows []store.Top
 	}{{"Top tracks", tracks}, {"Top artists", artists}} {
-		_, _ = fmt.Fprintf(tw, "%s, last %d days\n", list.head, *days)
+		_, _ = fmt.Fprintf(tw, "%s, last %d days (today included)\n", list.head, *days)
 		for i, t := range list.rows {
 			_, _ = fmt.Fprintf(tw, "%3d.\t%s\t%d plays\t%s\n", i+1, title(t.Name, t.Artists), t.Plays, hms(t.ListenedMs))
 		}

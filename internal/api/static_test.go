@@ -48,7 +48,7 @@ func TestStatic(t *testing.T) {
 	if !got429 {
 		t.Fatal("never rate-limited with Retry-After")
 	}
-	log, err := e.db.AuditLog(context.Background(), 1000)
+	log, err := e.db.AuditLog(context.Background(), 1000, false)
 	if err != nil {
 		t.Fatal(err)
 	}

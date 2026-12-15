@@ -287,9 +287,16 @@ type Day struct {
 // Overview covers the last days calendar days in loc, today included. A play counts in the
 // day and hour it started. shortcut: a play crossing midnight or an hour lands in its start
 // bucket; split by time if long sessions make the heatmap look wrong.
+// FirstDay is the start of a stats window of days calendar days in loc, today included:
+// the one window rule for the overview, the top lists and `stats top`.
+func FirstDay(now time.Time, days int, loc *time.Location) time.Time {
+	now = now.In(loc)
+	return time.Date(now.Year(), now.Month(), now.Day()-(days-1), 0, 0, 0, 0, loc)
+}
+
 func (s *Store) Overview(ctx context.Context, days int, now time.Time, loc *time.Location) (Overview, error) {
 	now = now.In(loc)
-	first := time.Date(now.Year(), now.Month(), now.Day()-(days-1), 0, 0, 0, 0, loc)
+	first := FirstDay(now, days, loc)
 	o := Overview{Sources: map[string]int{}}
 	index := map[string]int{}
 	for d := first; !d.After(now); d = d.AddDate(0, 0, 1) {

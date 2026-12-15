@@ -58,7 +58,7 @@ func TestTokenPairCertCommands(t *testing.T) {
 	if sc, err := s.UsePairingCode(context.Background(), auth.Hash(auth.NormalizeCode(code)), time.Now()); err != nil || len(sc) != 2 {
 		t.Fatalf("pairing code: %v %v", sc, err)
 	}
-	log, _ := s.AuditLog(context.Background(), 10)
+	log, _ := s.AuditLog(context.Background(), 10, false)
 	if len(log) != 3 || log[0].Action != "pair" || log[2].Action != "token create" {
 		t.Fatalf("audit log: %+v", log)
 	}

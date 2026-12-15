@@ -182,6 +182,6 @@ func pair(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err := auditCLI(ctx, s, "pair", "", map[string]any{"scopes": strings.Join(sc, ",")}); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "pairing code (single use, valid 5 minutes, scopes %s): %s\n", strings.Join(sc, ","), code)
+	_, err = fmt.Fprintf(stdout, "pairing code (single use, valid %d minutes, scopes %s): %s\n", int(auth.PairingTTL.Minutes()), strings.Join(sc, ","), code)
 	return err
 }
