@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,9 @@ const (
 	refreshKey = "spotify_refresh_token" // kv key, also the AES-GCM additional data
 	loginTTL   = 10 * time.Minute        // a started sign-in must finish within this
 	maxBody    = 64 << 10                // token responses are a few hundred bytes
+	maxResults = 1 << 20                 // a search answer is ~50 KiB
+	searchTTL  = time.Minute             // repeating a search within this doesn't ask Spotify
+	slowWait   = 30 * time.Second        // after a 429 without a usable Retry-After
 )
 
 var (
@@ -36,6 +40,11 @@ var (
 	// ErrBadState means the callback doesn't belong to the sign-in this hub started.
 	ErrBadState = errors.New("unknown, used or expired spotify sign-in")
 )
+
+// SlowDown means Spotify rate-limited the hub; no request goes out until Wait has passed.
+type SlowDown struct{ Wait time.Duration }
+
+func (e *SlowDown) Error() string { return "spotify asked the hub to slow down" }
 
 // KV stores the encrypted refresh token (store.Store in production); a missing key is
 // store.ErrNotFound.
@@ -47,7 +56,7 @@ type KV interface {
 
 // Client signs in one Spotify account and hands out access tokens. Create it with New.
 type Client struct {
-	AuthURL, TokenURL string // Spotify's; tests point them at a fake
+	AuthURL, TokenURL, SearchURL string // Spotify's; tests point them at a fake
 
 	clientID, redirect string
 	aead               cipher.AEAD
@@ -60,6 +69,13 @@ type Client struct {
 	pending     pending // the one sign-in in progress; a new one replaces it
 	access      string
 	accessUntil time.Time
+	slowUntil   time.Time         // Spotify's Retry-After
+	cache       map[string]cached // by lower-case query
+}
+
+type cached struct {
+	r     Results
+	until time.Time
 }
 
 type pending struct {
@@ -88,7 +104,8 @@ func New(clientID, redirect string, key []byte, kv KV) (*Client, error) {
 	}
 	return &Client{ // #nosec G101 -- Spotify's public endpoint URLs, not credentials
 		AuthURL: "https://accounts.spotify.com/authorize", TokenURL: "https://accounts.spotify.com/api/token",
-		clientID: clientID, redirect: redirect, aead: aead, kv: kv,
+		SearchURL: "https://api.spotify.com/v1/search",
+		clientID:  clientID, redirect: redirect, aead: aead, kv: kv,
 		http: &http.Client{Timeout: 10 * time.Second},
 	}, nil
 }
@@ -194,7 +211,7 @@ func (c *Client) Connected(ctx context.Context) (bool, error) {
 func (c *Client) Disconnect(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.access = ""
+	c.access, c.cache = "", nil
 	return c.kv.DeleteKV(ctx, refreshKey)
 }
 
@@ -223,7 +240,7 @@ type spotifyError struct {
 }
 
 func (e *spotifyError) Error() string {
-	return fmt.Sprintf("spotify token request: %d %s", e.Status, e.Code)
+	return fmt.Sprintf("spotify request: %d %s", e.Status, e.Code)
 }
 
 var errorCode = regexp.MustCompile(`^[a-z_]{1,40}$`)
@@ -261,4 +278,164 @@ func (c *Client) token(ctx context.Context, form url.Values) (tokens, error) {
 		return tokens{}, errors.New("spotify token response: missing access_token or expires_in")
 	}
 	return t, nil
+}
+
+// Results is one search: up to 5 of each kind Soloist can play. No artists: Soloist can't
+// play one. Spotify picks the account's country itself (a user token overrides market).
+type Results struct {
+	Tracks    []Item `json:"tracks"`
+	Albums    []Item `json:"albums"`
+	Playlists []Item `json:"playlists"`
+	Episodes  []Item `json:"episodes"`
+}
+
+// Item is one result, cut down to what the dashboard shows and Soloist plays.
+type Item struct {
+	URI        string   `json:"uri"`
+	Name       string   `json:"name"`
+	Artists    []string `json:"artists,omitempty"`     // tracks, albums
+	Album      string   `json:"album,omitempty"`       // tracks
+	Owner      string   `json:"owner,omitempty"`       // playlists
+	Explicit   bool     `json:"explicit,omitempty"`    // tracks, episodes
+	DurationMS int      `json:"duration_ms,omitempty"` // tracks, episodes
+	Image      string   `json:"image,omitempty"`       // smallest, and only from i.scdn.co (the dashboard's CSP)
+}
+
+// Search asks Spotify for q (1–250 characters, checked by the caller). Answers are kept for
+// a minute; after a 429 it returns *SlowDown without calling Spotify until the wait is over.
+func (c *Client) Search(ctx context.Context, q string, now time.Time) (Results, error) {
+	key := strings.ToLower(q)
+	c.mu.Lock()
+	if now.Before(c.slowUntil) {
+		defer c.mu.Unlock()
+		return Results{}, &SlowDown{c.slowUntil.Sub(now)}
+	}
+	if hit, ok := c.cache[key]; ok && now.Before(hit.until) {
+		c.mu.Unlock()
+		return hit.r, nil
+	}
+	c.mu.Unlock()
+
+	r, err := c.search(ctx, q, now)
+	var se *spotifyError
+	if errors.As(err, &se) && se.Status == http.StatusUnauthorized { // token revoked early: refresh once
+		c.mu.Lock()
+		c.access = ""
+		c.mu.Unlock()
+		r, err = c.search(ctx, q, now)
+	}
+	if err != nil {
+		return Results{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, v := range c.cache { // keeps the cache to the last minute's searches
+		if !now.Before(v.until) {
+			delete(c.cache, k)
+		}
+	}
+	if c.cache == nil {
+		c.cache = map[string]cached{}
+	}
+	c.cache[key] = cached{r, now.Add(searchTTL)}
+	return r, nil
+}
+
+func (c *Client) search(ctx context.Context, q string, now time.Time) (Results, error) {
+	tok, err := c.AccessToken(ctx, now)
+	if err != nil {
+		return Results{}, err
+	}
+	u := c.SearchURL + "?" + url.Values{"q": {q}, "type": {"track,album,playlist,episode"}, "limit": {"5"}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return Results{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Results{}, fmt.Errorf("spotify search: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		wait := slowWait
+		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
+			wait = min(time.Duration(n)*time.Second, 24*time.Hour)
+		}
+		c.mu.Lock()
+		c.slowUntil = now.Add(wait)
+		c.mu.Unlock()
+		return Results{}, &SlowDown{wait}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return Results{}, &spotifyError{resp.StatusCode, "search"}
+	}
+	var raw struct {
+		Tracks    page `json:"tracks"`
+		Albums    page `json:"albums"`
+		Playlists page `json:"playlists"`
+		Episodes  page `json:"episodes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResults)).Decode(&raw); err != nil {
+		return Results{}, fmt.Errorf("spotify search response: %w", err)
+	}
+	return Results{
+		Tracks: raw.Tracks.items("track"), Albums: raw.Albums.items("album"),
+		Playlists: raw.Playlists.items("playlist"), Episodes: raw.Episodes.items("episode"),
+	}, nil
+}
+
+type image struct {
+	URL string `json:"url"`
+}
+
+// page is Spotify's paging object; an entry can be null (e.g. a playlist that's gone).
+type page struct {
+	Items []*struct {
+		URI        string `json:"uri"`
+		Name       string `json:"name"`
+		Explicit   bool   `json:"explicit"`
+		DurationMS int    `json:"duration_ms"`
+		Artists    []struct {
+			Name string `json:"name"`
+		} `json:"artists"`
+		Album *struct {
+			Name   string  `json:"name"`
+			Images []image `json:"images"`
+		} `json:"album"`
+		Owner *struct {
+			DisplayName string `json:"display_name"`
+		} `json:"owner"`
+		Images []image `json:"images"`
+	} `json:"items"`
+}
+
+var playableURI = regexp.MustCompile(`^spotify:(track|album|playlist|episode):[0-9A-Za-z]{22}$`)
+
+// items keeps the entries Soloist can play: kind's URI format and a name.
+func (p page) items(kind string) []Item {
+	out := []Item{}
+	for _, r := range p.Items {
+		if r == nil || r.Name == "" || !strings.HasPrefix(r.URI, "spotify:"+kind+":") || !playableURI.MatchString(r.URI) {
+			continue
+		}
+		it := Item{URI: r.URI, Name: r.Name, Explicit: r.Explicit, DurationMS: r.DurationMS}
+		for _, a := range r.Artists {
+			it.Artists = append(it.Artists, a.Name)
+		}
+		imgs := r.Images
+		if r.Album != nil {
+			it.Album, imgs = r.Album.Name, r.Album.Images
+		}
+		if r.Owner != nil {
+			it.Owner = r.Owner.DisplayName
+		}
+		for _, im := range imgs { // Spotify lists them largest first
+			if strings.HasPrefix(im.URL, "https://i.scdn.co/") {
+				it.Image = im.URL
+			}
+		}
+		out = append(out, it)
+	}
+	return out
 }

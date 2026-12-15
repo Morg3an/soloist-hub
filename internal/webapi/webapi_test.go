@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -170,5 +172,117 @@ func TestNewRejectsBadConfig(t *testing.T) {
 		if _, err := New(c.id, redirect, make([]byte, c.key), &memKV{}); err == nil {
 			t.Errorf("New(%q, %d-byte key) accepted", c.id, c.key)
 		}
+	}
+}
+
+// connected returns a client signed in with access token "at1"; later refreshes give "at2", ….
+func connected(t *testing.T, search http.HandlerFunc) *Client {
+	t.Helper()
+	f := &fakeSpotify{replies: []string{
+		`{"access_token":"at1","refresh_token":"rt1","expires_in":3600}`,
+		`{"access_token":"at2","expires_in":3600}`,
+	}}
+	c := newClient(t, &memKV{m: map[string][]byte{}}, 'k', f)
+	srv := httptest.NewServer(search)
+	t.Cleanup(srv.Close)
+	c.SearchURL = srv.URL
+	u, _ := url.Parse(c.Begin(time.Unix(0, 0)))
+	if err := c.Finish(context.Background(), u.Query().Get("state"), "c", time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+const id22 = "0123456789abcdefghijkl"
+
+// One of each kind, plus entries that must be dropped: null, wrong kind, a taken-down album.
+var searchAnswer = `{
+ "tracks": {"items": [
+  {"uri": "spotify:track:` + id22 + `", "name": "Song", "explicit": true, "duration_ms": 200000,
+   "artists": [{"name": "A"}, {"name": "B"}],
+   "album": {"name": "Record", "images": [{"url": "https://i.scdn.co/image/big"}, {"url": "https://i.scdn.co/image/small"}, {"url": "https://evil.example/x"}]}},
+  {"uri": "spotify:artist:` + id22 + `", "name": "Wrong kind"}]},
+ "albums": {"items": [
+  {"uri": "spotify:album:` + id22 + `", "name": "Record", "artists": [{"name": "A"}], "images": [{"url": "https://i.scdn.co/image/a"}]},
+  {"uri": "spotify:album:` + id22 + `", "name": ""}]},
+ "playlists": {"items": [null,
+  {"uri": "spotify:playlist:` + id22 + `", "name": "Mix", "owner": {"display_name": "Someone"}, "images": [{"url": "https://mosaic.scdn.co/640/x"}]}]},
+ "episodes": {"items": [
+  {"uri": "spotify:episode:` + id22 + `", "name": "Ep", "explicit": false, "duration_ms": 1000, "images": [{"url": "https://i.scdn.co/image/e"}]}]}
+}`
+
+func TestSearch(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Unix(1000, 0)
+	var calls []*http.Request
+	reply := []func(w http.ResponseWriter){}
+	c := connected(t, func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r)
+		if len(reply) > 0 {
+			reply[0](w)
+			reply = reply[1:]
+			return
+		}
+		_, _ = io.WriteString(w, searchAnswer)
+	})
+
+	r, err := c.Search(ctx, "Song", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := calls[0].URL.Query()
+	if q.Get("q") != "Song" || q.Get("type") != "track,album,playlist,episode" || q.Get("limit") != "5" || q.Has("market") ||
+		calls[0].Header.Get("Authorization") != "Bearer at1" {
+		t.Fatalf("request %v %q", q, calls[0].Header.Get("Authorization"))
+	}
+	want := Results{
+		Tracks:    []Item{{URI: "spotify:track:" + id22, Name: "Song", Artists: []string{"A", "B"}, Album: "Record", Explicit: true, DurationMS: 200000, Image: "https://i.scdn.co/image/small"}},
+		Albums:    []Item{{URI: "spotify:album:" + id22, Name: "Record", Artists: []string{"A"}, Image: "https://i.scdn.co/image/a"}},
+		Playlists: []Item{{URI: "spotify:playlist:" + id22, Name: "Mix", Owner: "Someone"}},
+		Episodes:  []Item{{URI: "spotify:episode:" + id22, Name: "Ep", DurationMS: 1000, Image: "https://i.scdn.co/image/e"}},
+	}
+	if !reflect.DeepEqual(r, want) {
+		t.Fatalf("results\n got %+v\nwant %+v", r, want)
+	}
+
+	if _, err := c.Search(ctx, "song", t0.Add(59*time.Second)); err != nil || len(calls) != 1 {
+		t.Fatalf("same search within a minute must come from the cache: %v, %d calls", err, len(calls))
+	}
+	if _, err := c.Search(ctx, "song", t0.Add(time.Minute)); err != nil || len(calls) != 2 {
+		t.Fatalf("cache must expire: %v, %d calls", err, len(calls))
+	}
+
+	// Spotify says slow down: nothing goes out until Retry-After has passed.
+	reply = append(reply, func(w http.ResponseWriter) {
+		w.Header().Set("Retry-After", "7")
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	t1 := t0.Add(2 * time.Minute)
+	var slow *SlowDown
+	if _, err := c.Search(ctx, "x", t1); !errors.As(err, &slow) || slow.Wait != 7*time.Second {
+		t.Fatalf("429: %v", err)
+	}
+	if _, err := c.Search(ctx, "y", t1.Add(6*time.Second)); !errors.As(err, &slow) || slow.Wait != time.Second || len(calls) != 3 {
+		t.Fatalf("during the wait: %v, %d calls", err, len(calls))
+	}
+	if _, err := c.Search(ctx, "y", t1.Add(7*time.Second)); err != nil || len(calls) != 4 {
+		t.Fatalf("after the wait: %v, %d calls", err, len(calls))
+	}
+
+	// A 401 (token revoked before it expired) refreshes once and retries.
+	reply = append(reply, func(w http.ResponseWriter) { w.WriteHeader(http.StatusUnauthorized) })
+	if _, err := c.Search(ctx, "z", t1.Add(8*time.Second)); err != nil || len(calls) != 6 || calls[5].Header.Get("Authorization") != "Bearer at2" {
+		t.Fatalf("401 retry: %v, %d calls", err, len(calls))
+	}
+	reply = append(reply, func(w http.ResponseWriter) { w.WriteHeader(http.StatusForbidden) })
+	if _, err := c.Search(ctx, "w", t1.Add(9*time.Second)); err == nil || strings.Contains(err.Error(), "at2") {
+		t.Fatalf("403: %v", err)
+	}
+}
+
+func TestSearchNotConnected(t *testing.T) {
+	c := newClient(t, &memKV{m: map[string][]byte{}}, 'k', &fakeSpotify{})
+	if _, err := c.Search(context.Background(), "x", time.Unix(0, 0)); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("got %v", err)
 	}
 }
