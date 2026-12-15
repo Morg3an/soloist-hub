@@ -95,20 +95,27 @@ func TestSessionsAndPairing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// PruneAuth removes only what is past its absolute expiry.
+	// PruneAuth removes only what is past its absolute expiry (tokens: 30 days after).
 	if _, err := s.CreateSession(ctx, []byte("s2"), Session{Name: "old", Scopes: scopes, CSRFHash: []byte("c"), ExpiresAt: t0.Add(time.Hour)}, "", "", t0); err != nil {
 		t.Fatal(err)
 	}
+	// A token that expires (like a paired device's) and one that never does.
+	for _, exp := range []time.Time{t0.Add(time.Hour), {}} {
+		if _, err := s.CreateToken(ctx, "tok", []byte(exp.String()), scopes, exp, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rows := func() (n int) {
-		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM pairing_codes)`).Scan(&n); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM pairing_codes) + (SELECT count(*) FROM tokens)`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
+	month := 30 * 24 * time.Hour
 	for _, tc := range []struct {
 		at   time.Duration
 		want int
-	}{{time.Minute, 2}, {5 * time.Minute, 1}, {time.Hour, 0}} {
+	}{{time.Minute, 4}, {5 * time.Minute, 3}, {time.Hour, 2}, {time.Hour + month - time.Millisecond, 2}, {time.Hour + month, 1}} {
 		if err := s.PruneAuth(ctx, t0.Add(tc.at)); err != nil {
 			t.Fatal(err)
 		}

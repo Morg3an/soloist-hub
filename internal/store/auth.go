@@ -272,10 +272,18 @@ func (s *Store) PruneAudit(ctx context.Context, before time.Time) (int64, error)
 	return res.RowsAffected()
 }
 
-// PruneAuth deletes sessions and pairing codes past their absolute expiry. Neither can be
-// used any more, so this only stops the tables from growing.
+// expiredTokenRetention keeps expired tokens listed for a while, so `token list` still
+// explains recent audit entries.
+const expiredTokenRetention = 30 * 24 * time.Hour
+
+// PruneAuth deletes sessions and pairing codes past their absolute expiry, and tokens
+// (mostly from pairing, which expire with their session) 30 days after they expire.
+// None of them can be used any more, so this only stops the tables from growing.
 func (s *Store) PruneAuth(ctx context.Context, now time.Time) error {
 	n := now.UnixMilli()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM tokens WHERE expires_at <= ?`, now.Add(-expiredTokenRetention).UnixMilli()); err != nil {
+		return fmt.Errorf("prune tokens: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, n); err != nil {
 		return fmt.Errorf("prune sessions: %w", err)
 	}
