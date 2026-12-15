@@ -104,3 +104,21 @@ details > summary {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Round icon button in rows and dialogs (Play, Queue, Close): 44 px touch target. */
+.icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+.icon-button:hover {
+  background: rgb(255 255 255 / 8%);
+  color: var(--fg-0);
+}

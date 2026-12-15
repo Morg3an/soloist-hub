@@ -42,6 +42,7 @@
   }
 
   function reset() {
+    seq++; // an answer still on its way is for text that's gone
     text = reply = error = "";
     results = null;
     alts = [];
@@ -67,6 +68,7 @@
   $effect(() => {
     const q = query;
     if (q.length < 2 || !canSearch || !spotify) {
+      seq++;
       results = null;
       return;
     }
@@ -119,12 +121,12 @@
     explicit={it.explicit}
   >
     {#snippet actions()}
-      <button class="act" onclick={() => act("play", it)} aria-label={`Play ${it.name}`}>
+      <button class="icon-button" onclick={() => act("play", it)} aria-label={`Play ${it.name}`}>
         <Play size={18} />
       </button>
       {#if kind === "tracks"}
         <button
-          class="act"
+          class="icon-button"
           onclick={() => act("add_to_queue", it)}
           aria-label={`Add ${it.name} to the queue`}
         >
@@ -145,7 +147,7 @@
       autocomplete="off"
       enterkeyhint="go"
     />
-    <button type="button" class="act" onclick={() => dialog.close()} aria-label="Close">
+    <button type="button" class="icon-button" onclick={() => dialog.close()} aria-label="Close">
       <X size={20} />
     </button>
   </form>
@@ -247,21 +249,5 @@
   .hint {
     margin: 16px 0 0;
     font-size: 13px;
-  }
-  .act {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--fg-1);
-    cursor: pointer;
-  }
-  .act:hover {
-    background: rgb(255 255 255 / 8%);
-    color: var(--fg-0);
   }
 </style>
