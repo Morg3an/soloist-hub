@@ -1,5 +1,5 @@
 import { ApiError, command, explain } from "./api";
-import { can, clampVolume, nextRepeat, repeatSteps, VOLUME_STEP } from "./controls";
+import { can, clampVolume, nextRepeat, repeatSteps } from "./controls";
 import { live, maxVolume, refresh } from "./live.svelte";
 import { positionAt } from "./position";
 
@@ -48,10 +48,10 @@ let volTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Volume follows the slider, sent at most every 150 ms, within the hub's rules.
 export function setVolume(want: number): void {
-  const v = clampVolume(want, live.snap?.volume ?? 0, maxVolume());
+  const step = live.status?.settings.volume_step ?? 20;
+  const v = clampVolume(want, live.snap?.volume ?? 0, maxVolume(), step);
   player.volDraft = v;
-  player.error =
-    want > v && v < maxVolume() ? `Volume rises at most ${VOLUME_STEP} at a time.` : "";
+  player.error = want > v && v < maxVolume() ? `Volume rises at most ${step} at a time.` : "";
   clearTimeout(volTimer);
   volTimer = setTimeout(async () => {
     try {

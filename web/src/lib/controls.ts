@@ -1,11 +1,10 @@
 import type { Repeat, Snapshot } from "./types";
 
-export const VOLUME_STEP = 20; // the hub's per-call limit when turning it up (non-admin)
-
-// Where a volume request can go: down freely, up by at most VOLUME_STEP, never past the ceiling.
-export function clampVolume(want: number, current: number, ceiling: number): number {
+// Where a volume request can go: down freely, up by at most step (the hub's per-call limit,
+// /status settings.volume_step), never past the ceiling.
+export function clampVolume(want: number, current: number, ceiling: number, step: number): number {
   const v = Math.round(Math.min(Math.max(want, 0), 100));
-  return v <= current ? v : Math.min(v, current + VOLUME_STEP, Math.max(ceiling, current));
+  return v <= current ? v : Math.min(v, current + step, Math.max(ceiling, current));
 }
 
 export function nextRepeat(r: Repeat): Repeat {

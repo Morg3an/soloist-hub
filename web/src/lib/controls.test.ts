@@ -10,7 +10,7 @@ describe("clampVolume", () => {
     ["just inside the step", 60, 40, 80, 60],
     ["already above the ceiling: only down", 100, 95, 80, 95],
     ["rounds and bounds", -3.4, 10, 80, 0],
-  ])("%s", (_, want, cur, ceil, got) => expect(clampVolume(want, cur, ceil)).toBe(got));
+  ])("%s", (_, want, cur, ceil, got) => expect(clampVolume(want, cur, ceil, 20)).toBe(got));
 });
 
 describe("repeat", () => {

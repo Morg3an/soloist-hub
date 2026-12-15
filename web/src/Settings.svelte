@@ -26,7 +26,10 @@
       <dt>Counts as a play</dt>
       <dd>
         {s.play_threshold_ms / 1000} s or half the song
-        <span>Shorter listens that move on to the next song count as skips.</span>
+        <span>
+          A song you skip early, having started it from the beginning, counts as a skip; very short
+          listens aren't saved.
+        </span>
       </dd>
       <dt>Sign-in</dt>
       <dd>

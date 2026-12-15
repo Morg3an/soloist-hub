@@ -57,13 +57,14 @@
   let sessions = $state<Session[]>([]);
   let audit = $state<Entry[]>([]);
   let filter = $state("");
+  let changesOnly = $state(true); // most entries are dashboard page loads
 
   async function load() {
     try {
       [keys, sessions, audit] = await Promise.all([
         get<Key[]>("/admin/tokens"),
         get<Session[]>("/admin/sessions"),
-        get<Entry[]>("/admin/audit?limit=200"),
+        get<Entry[]>(`/admin/audit?limit=200&changes=${changesOnly ? 1 : 0}`),
       ]);
     } catch (e) {
       error = explain(e);
@@ -209,7 +210,10 @@
         <p class="muted">Shown once. Store it where the script or app keeps secrets.</p>
         <div class="row">
           <button
-            onclick={() => navigator.clipboard.writeText(made?.kind === "token" ? made.secret : "")}
+            onclick={() =>
+              navigator.clipboard
+                .writeText(made?.kind === "token" ? made.secret : "")
+                .catch(() => (error = "Couldn't copy. Select the key and copy it by hand."))}
           >
             Copy
           </button>
@@ -289,6 +293,10 @@
     placeholder="Filter by who, what, result or address"
     aria-label="Filter the audit log"
   />
+  <label class="changes">
+    <input type="checkbox" bind:checked={changesOnly} onchange={load} /> Only changes and failures
+    <span class="muted">(hides successful page loads)</span>
+  </label>
   <!-- Scrolls sideways on phones; focusable so keyboard users can scroll it too. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="scroll" role="region" aria-label="Audit log table" tabindex="0">
@@ -310,7 +318,7 @@
       </tbody>
     </table>
   </div>
-  <p class="muted">The newest 200 entries; entries are kept for 90 days.</p>
+  <p class="muted">The newest 200 matching entries; entries are kept for 90 days.</p>
 </section>
 
 <style>
@@ -339,6 +347,9 @@
   }
   fieldset label {
     display: block;
+  }
+  .changes {
+    margin: 8px 0;
   }
   fieldset input {
     margin: 0 6px 0 0;
