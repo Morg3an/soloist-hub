@@ -254,7 +254,11 @@ func (e PositionSync) validate() error    { return e.Position.validate() }
 
 // command is a client→Soloist frame. Only the hub builds these (AGENTS.md hard rule 1).
 type command struct {
-	Type    string `json:"type"` // always "command"
-	Command string `json:"command"`
-	Limit   int    `json:"limit,omitempty"`
+	Type       string `json:"type"` // always "command"
+	Command    string `json:"command"`
+	Limit      int    `json:"limit,omitempty"`
+	URI        string `json:"uri,omitempty"`
+	PositionMs *int64 `json:"position_ms,omitempty"`
+	Volume     *int   `json:"volume,omitempty"`
+	Enabled    *bool  `json:"enabled,omitempty"`
 }

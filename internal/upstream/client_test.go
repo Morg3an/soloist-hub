@@ -3,6 +3,7 @@ package upstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -286,5 +287,67 @@ func TestFirstEventMustBeAuthState(t *testing.T) {
 	case ev := <-h.events:
 		t.Fatalf("published %T before a valid auth_state", ev)
 	default:
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestSend(t *testing.T) {
+	s := fakesoloist.New([]byte(authIn), []byte(stateF), nil)
+	defer s.Close()
+	h := start(t, static(s.Addr))
+	ctx := context.Background()
+
+	if err := h.client.Send(ctx, Command{Name: "pause"}); err != ErrNotConnected && err != nil {
+		t.Fatalf("Send before connect = %v", err)
+	}
+	next[Connected](h)
+	for _, bad := range []string{"get_state", "login", "set_repeat", ""} {
+		if err := h.client.Send(ctx, Command{Name: bad}); err == nil || strings.Contains(err.Error(), "connected") {
+			t.Errorf("Send(%q) = %v, want rejected", bad, err)
+		}
+	}
+
+	if err := h.client.Send(ctx, Command{Name: "set_volume", Volume: ptr(0)}); err != nil {
+		t.Fatalf("set_volume: %v", err)
+	}
+	f := expectCommand(t, s, "set_volume")
+	if f["volume"] != float64(0) || len(f) != 3 {
+		t.Fatalf("frame %v: want exactly type, command, volume 0", f)
+	}
+	if err := h.client.Send(ctx, Command{Name: "set_shuffle", Enabled: ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if f := expectCommand(t, s, "set_shuffle"); f["enabled"] != false {
+		t.Fatalf("frame %v: enabled=false missing", f)
+	}
+
+	var se *SoloistError
+	if err := h.client.Send(ctx, Command{Name: "add_to_queue", URI: "spotify:album:x"}); !errors.As(err, &se) {
+		t.Fatalf("add_to_queue album = %v, want SoloistError", err)
+	}
+
+	h.client.ackTimeout = 50 * time.Millisecond // read by the session loop only after this send
+	s.Silent.Store(true)
+	if err := h.client.Send(ctx, Command{Name: "play"}); err != ErrNoAck {
+		t.Fatalf("silent soloist: %v, want ErrNoAck", err)
+	}
+
+	// Concurrent senders are serialised: every one gets its own answer.
+	s.Silent.Store(false)
+	errs := make(chan error, 10)
+	for range 10 {
+		go func() { errs <- h.client.Send(ctx, Command{Name: "skip_next"}) }()
+	}
+	for range 10 {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent send: %v", err)
+		}
+	}
+
+	s.DropAll()
+	next[Disconnected](h)
+	if err := h.client.Send(ctx, Command{Name: "pause"}); err != ErrNotConnected {
+		t.Fatalf("after disconnect: %v", err)
 	}
 }

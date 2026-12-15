@@ -26,22 +26,93 @@ const (
 	dialTimeout = 5 * time.Second
 )
 
-// Client keeps one connection to Soloist alive and publishes every decoded event.
+// Client keeps one connection to Soloist alive, publishes every decoded event and sends
+// control commands one at a time.
 type Client struct {
 	resolve func() (string, error)
 	publish func(Event)
 	log     *slog.Logger
+	cmds    chan outbound
+	up      atomic.Bool
 
 	minBackoff, maxBackoff time.Duration
+	ackTimeout             time.Duration
 	unknown, invalid       atomic.Uint64
+}
+
+// Command is a control command. Only the fields its Name uses are sent; the frame is always
+// built here from these typed fields, never passed through from a client (AGENTS.md rule 1).
+type Command struct {
+	Name       string
+	URI        string
+	PositionMs *int64
+	Volume     *int
+	Enabled    *bool
+}
+
+// Soloist's control commands (WebSocket API reference). The hub's own allowlist with scopes
+// and argument checks is internal/api/commands.go; this is the last line of defence.
+var controlCommands = map[string]bool{
+	"play": true, "pause": true, "skip_next": true, "skip_prev": true, "seek": true,
+	"set_volume": true, "set_shuffle": true, "set_repeat_context": true, "set_repeat_track": true,
+	"add_to_queue": true, "activate": true, "deactivate": true,
+}
+
+var (
+	// ErrNotConnected means there is no live connection to Soloist.
+	ErrNotConnected = errors.New("soloist is not connected")
+	// ErrNoAck means Soloist didn't answer with command_result or error in time.
+	ErrNoAck = errors.New("soloist did not acknowledge the command")
+)
+
+// SoloistError is Soloist rejecting a command (its "error" event).
+type SoloistError struct{ Message string }
+
+func (e *SoloistError) Error() string { return "soloist: " + e.Message }
+
+type outbound struct {
+	frame command
+	done  chan error // buffered: the session never blocks on it
+}
+
+type frame struct {
+	typ  websocket.MessageType
+	data []byte
+	err  error
+}
+
+// Send dispatches cmd and waits for Soloist's command_result, which means dispatched, not
+// applied: confirm the effect through state events.
+func (c *Client) Send(ctx context.Context, cmd Command) error {
+	if !controlCommands[cmd.Name] {
+		return fmt.Errorf("upstream: %q is not a soloist control command", cmd.Name)
+	}
+	if !c.up.Load() {
+		return ErrNotConnected
+	}
+	o := outbound{
+		frame: command{Type: "command", Command: cmd.Name, URI: cmd.URI, PositionMs: cmd.PositionMs, Volume: cmd.Volume, Enabled: cmd.Enabled},
+		done:  make(chan error, 1),
+	}
+	select {
+	case c.cmds <- o:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-o.done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // New returns a client. resolve is called before every dial (see Resolver); publish is
 // called from the client's goroutine for every event, in order.
 func New(resolve func() (string, error), publish func(Event), log *slog.Logger) *Client {
 	return &Client{
-		resolve: resolve, publish: publish, log: log,
-		minBackoff: 250 * time.Millisecond, maxBackoff: 30 * time.Second,
+		resolve: resolve, publish: publish, log: log, cmds: make(chan outbound),
+		minBackoff: 250 * time.Millisecond, maxBackoff: 30 * time.Second, ackTimeout: 3 * time.Second,
 	}
 }
 
@@ -81,7 +152,8 @@ func backoff(attempt int, minD, maxD time.Duration) time.Duration {
 	return d/2 + time.Duration(j.Int64())
 }
 
-// session runs one connection. connected reports whether it got as far as auth_state.
+// session runs one connection: a reader goroutine feeds frames to this loop, which is the
+// connection's only writer. connected reports whether it got as far as auth_state.
 func (c *Client) session(ctx context.Context) (connected bool, err error) {
 	addr, err := c.resolve()
 	if err != nil {
@@ -96,43 +168,100 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 	defer conn.CloseNow()
 	conn.SetReadLimit(readLimit)
 
-	for {
-		typ, data, err := conn.Read(ctx)
-		if err != nil {
-			return connected, fmt.Errorf("read soloist: %w", err)
-		}
-		if typ != websocket.MessageText {
-			c.invalid.Add(1)
-			continue
-		}
-		ev, err := Decode(data)
-		switch {
-		case errors.Is(err, ErrUnknownEvent):
-			c.unknown.Add(1)
-			c.log.Debug("unknown soloist event", "err", err)
-			continue
-		case err != nil:
-			c.invalid.Add(1)
-			c.log.Warn("invalid soloist event", "err", err)
-			continue
-		}
-		if !connected {
-			if _, ok := ev.(AuthState); !ok {
-				return false, fmt.Errorf("soloist protocol: first event %T, want auth_state", ev)
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	frames := make(chan frame)
+	go func() {
+		for {
+			typ, data, err := conn.Read(sctx)
+			select {
+			case frames <- frame{typ, data, err}:
+			case <-sctx.Done():
+				return
 			}
-			connected = true
-			c.log.Info("soloist upstream connected", "addr", addr)
-			c.publish(Connected{})
+			if err != nil {
+				return
+			}
 		}
-		c.publish(ev)
-		// Never trust cached state across a (re)connect or login: ask for a full snapshot.
-		if a, ok := ev.(AuthState); ok && a.LoggedIn {
-			for _, cmd := range []command{
-				{Type: "command", Command: "get_state"},
-				{Type: "command", Command: "get_queue", Limit: queueLimit},
-			} {
-				if err := wsjson.Write(ctx, conn, cmd); err != nil {
-					return true, fmt.Errorf("send %s: %w", cmd.Command, err)
+	}()
+
+	var pending *outbound // the one command awaiting command_result/error
+	var ackTimer <-chan time.Time
+	settle := func(err error) {
+		pending.done <- err
+		pending, ackTimer = nil, nil
+	}
+	defer func() {
+		c.up.Store(false)
+		if pending != nil {
+			settle(ErrNotConnected)
+		}
+	}()
+
+	for {
+		var cmds chan outbound // nil (never ready) until connected and idle
+		if connected && pending == nil {
+			cmds = c.cmds
+		}
+		select {
+		case <-ctx.Done():
+			return connected, ctx.Err()
+		case o := <-cmds:
+			if err := wsjson.Write(ctx, conn, o.frame); err != nil {
+				o.done <- ErrNotConnected
+				return true, fmt.Errorf("send %s: %w", o.frame.Command, err)
+			}
+			pending, ackTimer = &o, time.After(c.ackTimeout)
+		case <-ackTimer:
+			settle(ErrNoAck)
+		case f := <-frames:
+			if f.err != nil {
+				return connected, fmt.Errorf("read soloist: %w", f.err)
+			}
+			if f.typ != websocket.MessageText {
+				c.invalid.Add(1)
+				continue
+			}
+			ev, err := Decode(f.data)
+			switch {
+			case errors.Is(err, ErrUnknownEvent):
+				c.unknown.Add(1)
+				c.log.Debug("unknown soloist event", "err", err)
+				continue
+			case err != nil:
+				c.invalid.Add(1)
+				c.log.Warn("invalid soloist event", "err", err)
+				continue
+			}
+			if !connected {
+				if _, ok := ev.(AuthState); !ok {
+					return false, fmt.Errorf("soloist protocol: first event %T, want auth_state", ev)
+				}
+				connected = true
+				c.up.Store(true)
+				c.log.Info("soloist upstream connected", "addr", addr)
+				c.publish(Connected{})
+			}
+			switch e := ev.(type) {
+			case CommandResult:
+				if pending != nil && e.Command == pending.frame.Command {
+					settle(nil)
+				}
+			case ErrorEvent: // sent only to us; with one command in flight it is that command's
+				if pending != nil {
+					settle(&SoloistError{Message: e.Message})
+				}
+			}
+			c.publish(ev)
+			// Never trust cached state across a (re)connect or login: ask for a full snapshot.
+			if a, ok := ev.(AuthState); ok && a.LoggedIn {
+				for _, cmd := range []command{
+					{Type: "command", Command: "get_state"},
+					{Type: "command", Command: "get_queue", Limit: queueLimit},
+				} {
+					if err := wsjson.Write(ctx, conn, cmd); err != nil {
+						return true, fmt.Errorf("send %s: %w", cmd.Command, err)
+					}
 				}
 			}
 		}

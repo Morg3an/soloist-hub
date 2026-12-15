@@ -1,6 +1,8 @@
 // Package fakesoloist is a fake Soloist WebSocket server for tests. It speaks just enough
 // of the protocol: auth_state (+ playback_state when logged in) on connect, replies to
-// get_state/get_queue, and lets tests push frames or drop connections.
+// get_state/get_queue, acknowledges control commands with command_result (or an error event
+// for add_to_queue with a non-track URI, like Soloist), and lets tests push frames or drop
+// connections.
 package fakesoloist
 
 import (
@@ -20,6 +22,8 @@ type Server struct {
 	Addr string
 	// Received gets every frame clients send (buffered; extra frames are dropped).
 	Received chan []byte
+	// Silent makes the fake ignore control commands (no command_result, no error).
+	Silent atomic.Bool
 
 	auth, state, queue []byte
 	srv                *httptest.Server
@@ -104,8 +108,21 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		var cmd struct {
 			Command string `json:"command"`
+			URI     string `json:"uri"`
 		}
 		_ = json.Unmarshal(data, &cmd)
+		var reply any
+		switch {
+		case strings.HasPrefix(cmd.Command, "get_") || s.Silent.Load():
+		case cmd.Command == "add_to_queue" && !strings.HasPrefix(cmd.URI, "spotify:track:"):
+			reply = map[string]string{"type": "error", "message": "add_to_queue: only track URIs are supported"}
+		default:
+			reply = map[string]any{"type": "command_result", "command": cmd.Command}
+		}
+		if reply != nil {
+			b, _ := json.Marshal(reply)
+			_ = c.Write(ctx, websocket.MessageText, b)
+		}
 		switch {
 		case cmd.Command == "get_state" && s.state != nil:
 			_ = c.Write(ctx, websocket.MessageText, s.state)
