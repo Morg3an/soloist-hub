@@ -4,6 +4,8 @@
 - Spotify sign-in (`internal/webapi`): PKCE with the standard library, no client secret; the refresh token AES-GCM-sealed in `kv` with a key from a user-scoped systemd credential; access tokens refreshed and rotated in memory. Settings → Spotify account → Connect/Disconnect (admin, on the hub's computer). API: `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback`, `/status` `spotify`. Setup: README step 4.
 - Search: `GET /api/v1/search?q=` (`search` scope, 20/min per identity): tracks, albums, playlists and episodes, 5 each, explicit flagged; cached 60 s; Spotify's `Retry-After` honoured. The Access page offers `search` and ticks it by default.
 - Text commands: `POST /api/v1/intent` with `internal/intent`, a fixed English grammar (play [album|playlist|song] <name>, queue <name>, pause, resume, next, previous, volume N|up|down, shuffle on|off, repeat off|all|one). Plays the best match and offers alternatives; every command goes through the same allowlist, scopes and volume rails as the buttons.
+- Command bar on the dashboard: `/` or Ctrl+K (or the search button on phones) opens it; live search with Play, Queue and Open in Spotify, explicit items badged; Enter runs a text command or plays the best match, with alternatives to fix a wrong guess.
+- CSP `img-src` widened from `i.scdn.co` to `*.scdn.co` and `*.spotifycdn.com` (Spotify's CDNs) so playlist covers show; the hub and dashboard drop any other image URL.
 
 ## M4 — Dashboard
 Exit check passed 2026-12-15: every view on desktop and on a phone over LAN, pairing a phone by QR code, revoking a key from the Access page.

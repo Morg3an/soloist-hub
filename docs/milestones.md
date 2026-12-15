@@ -124,7 +124,7 @@ Slices
 1. Done: Spotify sign-in: `internal/webapi` (PKCE, sealed refresh token in `kv`, access token refresh with rotation), `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback` (loopback, single-use state), `/status` `spotify`, Settings "Spotify account" with Connect/Disconnect, README setup (systemd credential + drop-in).
 2. Done: Search: `GET /api/v1/search` (`search` scope, 20/min, 60 s cache, `Retry-After`), offered as a scope on the Access page. API and `curl` only; the UI comes with the command bar.
 3. Done: Intent: `internal/intent` grammar and `POST /api/v1/intent`.
-4. Command bar on the dashboard.
+4. Done: Command bar on the dashboard (`/`, Ctrl+K, phone search button; live search, Enter runs `/intent`), playlist covers from Spotify's other image CDNs allowed by the CSP.
 5. After the exit check: Library view (your playlists and saved albums, with Play); needs Connect Spotify again for `playlist-read-private` and `user-library-read`.
 
 Decided 2026-12-15 (answers to the slice 2–5 questions):
