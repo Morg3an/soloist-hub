@@ -1,0 +1,643 @@
+package api
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"soloist-hub/internal/auth"
+	"soloist-hub/internal/bus"
+	"soloist-hub/internal/state"
+	"soloist-hub/internal/store"
+	"soloist-hub/internal/upstream"
+)
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// fakeSender records commands; it answers with err, or publishes confirm on the bus.
+type fakeSender struct {
+	mu      sync.Mutex
+	sent    []upstream.Command
+	err     error
+	confirm upstream.Event
+	bus     *bus.Bus[upstream.Event]
+}
+
+func (f *fakeSender) Send(_ context.Context, cmd upstream.Command) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = append(f.sent, cmd)
+	if f.err == nil && f.confirm != nil {
+		f.bus.Publish(f.confirm)
+	}
+	return f.err
+}
+
+func (f *fakeSender) last() (upstream.Command, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.sent) == 0 {
+		return upstream.Command{}, 0
+	}
+	return f.sent[len(f.sent)-1], len(f.sent)
+}
+
+type env struct {
+	t     *testing.T
+	s     *Server
+	h     http.Handler
+	db    *store.Store
+	bus   *bus.Bus[upstream.Event]
+	st    *state.State
+	up    *fakeSender
+	clock *fakeClock
+	pace  bool // advance the clock 2s per call, to stay within the control rate limit
+}
+
+const (
+	loopback = "127.0.0.1:50000"
+	lan      = "192.168.1.20:50000"
+	host     = "hub.lan:8443"
+)
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	c := &fakeClock{t: time.Now()}
+	b := bus.New[upstream.Event]()
+	st := state.New(c)
+	go st.Run(ctx, b.Subscribe(64, bus.Block).C)
+	up := &fakeSender{bus: b}
+	s := New(Config{Hosts: []string{"127.0.0.1", "::1", "localhost", "hub.lan"}, Port: "8443", MaxVolume: 80}, db, st, b, up, c, slog.New(slog.DiscardHandler))
+	s.confirmTimeout = 50 * time.Millisecond
+	e := &env{t: t, s: s, h: s.Handler(), db: db, bus: b, st: st, up: up, clock: c}
+	e.playing(40)
+	return e
+}
+
+// playing puts the state into "connected, logged in, playing at volume v".
+func (e *env) playing(v int) {
+	e.bus.Publish(upstream.Connected{})
+	e.bus.Publish(upstream.AuthState{LoggedIn: true, IsActive: true})
+	e.bus.Publish(upstream.PlaybackState{Status: "playing", Volume: v})
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if sn := e.st.Snapshot(); sn.LoggedIn && sn.Volume == v {
+			return
+		}
+	}
+	e.t.Fatal("state never caught up")
+}
+
+func (e *env) token(scopes ...string) string {
+	e.t.Helper()
+	secret, hash := auth.NewSecret(auth.TokenPrefix)
+	if _, err := e.db.CreateToken(context.Background(), "t-"+strings.Join(scopes, "-"), hash, scopes, time.Time{}, e.clock.Now()); err != nil {
+		e.t.Fatal(err)
+	}
+	return secret
+}
+
+type call struct {
+	method, path, body string
+	from               string // RemoteAddr; default loopback
+	host               string // default hub.lan:8443
+	hdr                map[string]string
+}
+
+func (e *env) do(c call) *httptest.ResponseRecorder {
+	e.t.Helper()
+	r := httptest.NewRequest(c.method, "https://hub.lan:8443"+c.path, strings.NewReader(c.body))
+	r.RemoteAddr, r.Host = loopback, host
+	if c.from != "" {
+		r.RemoteAddr = c.from
+	}
+	if c.host != "" {
+		r.Host = c.host
+	}
+	if c.body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range c.hdr {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if e.pace {
+		e.clock.add(2 * time.Second)
+	}
+	return w
+}
+
+func bearer(tok string) map[string]string { return map[string]string{"Authorization": "Bearer " + tok} }
+
+func expect(t *testing.T, w *httptest.ResponseRecorder, want int) {
+	t.Helper()
+	if w.Code != want {
+		t.Fatalf("status %d, want %d: %s", w.Code, want, w.Body)
+	}
+}
+
+// probe is a request that passes validation on each route, so only auth, scope and rate
+// limits decide the outcome.
+func probe(rt route) call {
+	method, path, _ := strings.Cut(rt.pattern, " ")
+	c := call{method: method, path: strings.ReplaceAll(path, "{id}", "999")}
+	switch rt.pattern {
+	case "POST /api/v1/commands":
+		c.body = `{"command":"pause"}`
+	case "POST /api/v1/admin/tokens":
+		c.body = `{"name":"x"}`
+	case "POST /api/v1/session":
+		c.body = `{"token":"shub_wrong"}`
+	}
+	return c
+}
+
+// TestEveryRoute is the per-endpoint security suite (AGENTS.md rule 3): every route in the
+// table, including ones added later, must refuse missing credentials (401), missing scope
+// (403) and too many requests (429), and must write audit entries.
+func TestEveryRoute(t *testing.T) {
+	for _, rt := range routes {
+		t.Run(rt.pattern, func(t *testing.T) {
+			e := newEnv(t)
+			e.up.err = upstream.ErrNotConnected // commands fail fast; only the chain is under test
+			c := probe(rt)
+			if rt.scope != public {
+				expect(t, e.do(c), http.StatusUnauthorized)
+
+				c.hdr = bearer(e.token(auth.Search)) // a scope no route here needs
+				w := e.do(c)
+				expect(t, w, http.StatusForbidden)
+				if !strings.Contains(w.Body.String(), "scope") {
+					t.Fatalf("403 without scope message: %s", w.Body)
+				}
+				c.hdr = bearer(e.token(auth.Admin))
+			}
+			if rt.pattern == "GET /api/v1/events" {
+				return // streams; its 429 (stream cap) is in TestSSE
+			}
+			got429 := false
+			for range 200 {
+				if w := e.do(c); w.Code == http.StatusTooManyRequests {
+					if w.Header().Get("Retry-After") == "" {
+						t.Fatal("429 without Retry-After")
+					}
+					got429 = true
+					break
+				}
+			}
+			if !got429 {
+				t.Fatal("never rate-limited")
+			}
+			log, err := e.db.AuditLog(context.Background(), 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n429 int
+			for _, a := range log {
+				if a.Action == rt.pattern && a.Result == "429" {
+					n429++
+				}
+			}
+			if rt.pattern != "GET /api/v1/health" && n429 == 0 {
+				t.Fatal("429 not audited")
+			}
+		})
+	}
+}
+
+func TestHostAllowlistAndHeaders(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(auth.Read)
+	for _, h := range []string{"evil.example", "evil.example:8443", "hub.lan.evil.example", "192.168.1.99:8443"} {
+		w := e.do(call{method: "GET", path: "/api/v1/state", host: h, hdr: bearer(tok)})
+		expect(t, w, http.StatusMisdirectedRequest)
+	}
+	for _, h := range []string{"127.0.0.1:8443", "[::1]:8443", "localhost", "HUB.LAN:8443"} {
+		expect(t, e.do(call{method: "GET", path: "/api/v1/state", host: h, hdr: bearer(tok)}), http.StatusOK)
+	}
+	w := e.do(call{method: "GET", path: "/api/v1/state"}) // 401 responses carry the headers too
+	for k, want := range map[string]string{
+		"Content-Security-Policy":   "frame-ancestors 'none'",
+		"Strict-Transport-Security": "max-age=",
+		"X-Content-Type-Options":    "nosniff",
+		"Referrer-Policy":           "no-referrer",
+		"Cache-Control":             "no-store",
+		"X-Request-Id":              "",
+	} {
+		if got := w.Header().Get(k); got == "" || !strings.Contains(got, want) {
+			t.Errorf("%s = %q, want it to contain %q", k, got, want)
+		}
+	}
+	log, _ := e.db.AuditLog(context.Background(), 100)
+	var rejected int
+	for _, a := range log {
+		if a.Target == "host" && a.Result == "421" {
+			rejected++
+		}
+	}
+	if rejected != 4 {
+		t.Fatalf("%d bad-Host requests audited, want 4", rejected)
+	}
+}
+
+// login opens a session with a token and returns the cookie and CSRF token.
+func (e *env) login(body string) (*http.Cookie, string) {
+	e.t.Helper()
+	w := e.do(call{method: "POST", path: "/api/v1/session", body: body})
+	expect(e.t, w, http.StatusCreated)
+	var out struct {
+		CSRF string `json:"csrf_token"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || out.CSRF == "" {
+		e.t.Fatalf("login gave %d cookies, csrf %q", len(cookies), out.CSRF)
+	}
+	return cookies[0], out.CSRF
+}
+
+func TestSessionCookieAndCSRF(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(auth.Read, auth.Control)
+	w := e.do(call{method: "POST", path: "/api/v1/session", body: `{"token":"` + tok + `"}`})
+	expect(t, w, http.StatusCreated)
+	sc := w.Header().Get("Set-Cookie")
+	for _, want := range []string{"__Host-shub_session=shs_", "Path=/", "Secure", "HttpOnly", "SameSite=Strict", "Max-Age="} {
+		if !strings.Contains(sc, want) {
+			t.Errorf("Set-Cookie %q lacks %q", sc, want)
+		}
+	}
+	if strings.Contains(sc, "Domain") {
+		t.Errorf("Set-Cookie %q has a Domain", sc)
+	}
+
+	cookie, csrf := e.login(`{"token":"` + tok + `"}`)
+	withCookie := func(extra map[string]string) map[string]string {
+		h := map[string]string{"Cookie": cookie.Name + "=" + cookie.Value}
+		for k, v := range extra {
+			h[k] = v
+		}
+		return h
+	}
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: withCookie(nil)}), http.StatusOK)
+	pause := call{method: "POST", path: "/api/v1/commands", body: `{"command":"pause"}`}
+	for name, hdr := range map[string]map[string]string{
+		"no token":    withCookie(nil),
+		"wrong token": withCookie(map[string]string{"X-CSRF-Token": "nope"}),
+	} {
+		pause.hdr = hdr
+		if w := e.do(pause); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "CSRF") {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if _, n := e.up.last(); n != 0 {
+		t.Fatal("a command was sent without a valid CSRF token")
+	}
+	pause.hdr = withCookie(map[string]string{"X-CSRF-Token": csrf})
+	expect(t, e.do(pause), http.StatusAccepted)
+
+	// Logout ends the session.
+	expect(t, e.do(call{method: "DELETE", path: "/api/v1/session", hdr: withCookie(map[string]string{"X-CSRF-Token": csrf})}), http.StatusNoContent)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: withCookie(nil)}), http.StatusUnauthorized)
+
+	// Sessions expire after 12 h idle.
+	cookie, _ = e.login(`{"token":"` + tok + `"}`)
+	e.clock.add(sessionIdle + time.Second)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: withCookie(nil)}), http.StatusUnauthorized)
+}
+
+func TestOriginChecks(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(auth.Control)
+	for name, hdr := range map[string]map[string]string{
+		"foreign origin":    {"Origin": "https://evil.example"},
+		"other port":        {"Origin": "https://hub.lan:9999"},
+		"plain http":        {"Origin": "http://hub.lan:8443"},
+		"cross-site fetch":  {"Sec-Fetch-Site": "cross-site"},
+		"same-site fetch":   {"Sec-Fetch-Site": "same-site"},
+		"null origin":       {"Origin": "null"},
+		"foreign on stream": {"Origin": "https://evil.example", "path": "/api/v1/events"},
+	} {
+		c := call{method: "POST", path: "/api/v1/commands", body: `{"command":"pause"}`, hdr: bearer(tok)}
+		if p := hdr["path"]; p != "" {
+			c = call{method: "GET", path: p, hdr: bearer(tok)}
+		}
+		for k, v := range hdr {
+			if k != "path" {
+				c.hdr[k] = v
+			}
+		}
+		if w := e.do(c); w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	ok := bearer(tok)
+	ok["Origin"], ok["Sec-Fetch-Site"] = "https://hub.lan:8443", "same-origin"
+	expect(t, e.do(call{method: "POST", path: "/api/v1/commands", body: `{"command":"pause"}`, hdr: ok}), http.StatusAccepted)
+}
+
+func TestLoginLockoutAndPairing(t *testing.T) {
+	e := newEnv(t)
+	good := e.token(auth.Read)
+	for range 6 {
+		e.do(call{method: "GET", path: "/api/v1/state", hdr: bearer(auth.TokenPrefix + "guess")})
+	}
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: bearer(good)}), http.StatusTooManyRequests)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: bearer(good), from: lan}), http.StatusOK)
+	e.clock.add(time.Minute)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: bearer(good)}), http.StatusOK)
+
+	code, hash := auth.NewPairingCode()
+	if err := e.db.CreatePairingCode(context.Background(), hash, []string{auth.Read, auth.Control}, e.clock.Now().Add(5*time.Minute), e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"code":"` + strings.ToLower(code) + `","name":"phone"}`
+	w := e.do(call{method: "POST", path: "/api/v1/session", body: body, from: lan})
+	expect(t, w, http.StatusCreated)
+	expect(t, e.do(call{method: "POST", path: "/api/v1/session", body: body, from: lan}), http.StatusUnauthorized)
+
+	// A paired device shows up as a token, and revoking it ends the session.
+	cookie := map[string]string{"Cookie": w.Result().Cookies()[0].String()}
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: cookie, from: lan}), http.StatusOK)
+	toks, err := e.db.Tokens(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired := toks[0] // newest first
+	if paired.Name != "phone (paired)" || strings.Join(paired.Scopes, ",") != "read,control" || paired.ExpiresAt.IsZero() {
+		t.Fatalf("paired token = %+v", paired)
+	}
+	if err := e.db.RevokeToken(context.Background(), paired.ID, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: cookie, from: lan}), http.StatusUnauthorized)
+	for _, bad := range []string{`{}`, `{"token":"x","code":"y"}`, `{"token":"x","extra":1}`, `{"code":"x","name":"a\u0000b"}`} {
+		expect(t, e.do(call{method: "POST", path: "/api/v1/session", body: bad, from: "10.9.9.9:1"}), http.StatusBadRequest)
+	}
+}
+
+func TestCommands(t *testing.T) {
+	e := newEnv(t)
+	e.pace = true
+	control := e.token(auth.Control)
+	ctlVol := e.token(auth.Control, auth.Volume)
+	admin := e.token(auth.Admin)
+	track := "spotify:track:6rqhFgbbKwnb9MLmUQDhG6"
+	album := "spotify:album:6rqhFgbbKwnb9MLmUQDhG6"
+	cases := []struct {
+		name, tok, body, from string
+		want                  int
+		sent                  upstream.Command
+	}{
+		{"pause", control, `{"command":"pause"}`, "", 202, upstream.Command{Name: "pause"}},
+		{"unknown command", control, `{"command":"get_state"}`, "", 400, upstream.Command{}},
+		{"raw frame field", control, `{"command":"pause","type":"command"}`, "", 400, upstream.Command{}},
+		{"extra arg", control, `{"command":"pause","args":{"uri":"` + track + `"}}`, "", 400, upstream.Command{}},
+		{"missing arg", control, `{"command":"seek"}`, "", 400, upstream.Command{}},
+		{"seek", control, `{"command":"seek","args":{"position_ms":0}}`, "", 202, upstream.Command{Name: "seek", PositionMs: ptr[int64](0)}},
+		{"negative seek", control, `{"command":"seek","args":{"position_ms":-1}}`, "", 400, upstream.Command{}},
+		{"play album", control, `{"command":"play","args":{"uri":"` + album + `"}}`, "", 202, upstream.Command{Name: "play", URI: album}},
+		{"queue album", control, `{"command":"add_to_queue","args":{"uri":"` + album + `"}}`, "", 400, upstream.Command{}},
+		{"queue bad uri", control, `{"command":"add_to_queue","args":{"uri":"spotify:track:x\"}"}}`, "", 400, upstream.Command{}},
+		{"shuffle off", control, `{"command":"set_shuffle","args":{"enabled":false}}`, "", 202, upstream.Command{Name: "set_shuffle", Enabled: ptr(false)}},
+		{"volume needs scope", control, `{"command":"set_volume","args":{"volume":45}}`, "", 403, upstream.Command{}},
+		{"volume ok", ctlVol, `{"command":"set_volume","args":{"volume":60}}`, "", 202, upstream.Command{Name: "set_volume", Volume: ptr(60)}},
+		{"volume step", ctlVol, `{"command":"set_volume","args":{"volume":61}}`, "", 422, upstream.Command{}},
+		{"volume ceiling", ctlVol, `{"command":"set_volume","args":{"volume":81}}`, "", 422, upstream.Command{}},
+		{"mute in one step", ctlVol, `{"command":"set_volume","args":{"volume":0}}`, "", 202, upstream.Command{Name: "set_volume", Volume: ptr(0)}},
+		{"volume range", ctlVol, `{"command":"set_volume","args":{"volume":-1}}`, "", 400, upstream.Command{}},
+		{"admin big step", admin, `{"command":"set_volume","args":{"volume":80}}`, "", 202, upstream.Command{Name: "set_volume", Volume: ptr(80)}},
+		{"admin ceiling", admin, `{"command":"set_volume","args":{"volume":81}}`, "", 422, upstream.Command{}},
+		{"admin step over lan", admin, `{"command":"set_volume","args":{"volume":61}}`, lan, 422, upstream.Command{}},
+		{"activate needs admin", control, `{"command":"activate"}`, "", 403, upstream.Command{}},
+		{"activate over lan", admin, `{"command":"activate"}`, lan, 403, upstream.Command{}},
+		{"activate", admin, `{"command":"activate"}`, "", 202, upstream.Command{Name: "activate"}},
+		{"admin controls over lan", admin, `{"command":"skip_next"}`, lan, 202, upstream.Command{Name: "skip_next"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e.playing(40)
+			_, before := e.up.last()
+			w := e.do(call{method: "POST", path: "/api/v1/commands", body: c.body, hdr: bearer(c.tok), from: c.from})
+			expect(t, w, c.want)
+			got, after := e.up.last()
+			if c.want != 202 {
+				if after != before {
+					t.Fatalf("refused command was sent: %+v", got)
+				}
+				return
+			}
+			gj, _ := json.Marshal(got)
+			wj, _ := json.Marshal(c.sent)
+			if string(gj) != string(wj) {
+				t.Fatalf("sent %s, want %s", gj, wj)
+			}
+		})
+	}
+
+	// Above the ceiling (set from a Spotify app), turning it down is still allowed.
+	e.playing(100)
+	expect(t, e.do(call{method: "POST", path: "/api/v1/commands", body: `{"command":"set_volume","args":{"volume":90}}`, hdr: bearer(ctlVol)}), 202)
+	e.playing(85)
+	expect(t, e.do(call{method: "POST", path: "/api/v1/commands", body: `{"command":"set_volume","args":{"volume":86}}`, hdr: bearer(ctlVol)}), 422)
+
+	// Upstream outcomes map to clear statuses, and confirmation is reported.
+	for err, want := range map[error]int{
+		upstream.ErrNotConnected:                     503,
+		upstream.ErrNoAck:                            504,
+		context.DeadlineExceeded:                     504,
+		&upstream.SoloistError{Message: "no device"}: 502,
+		errors.New("boom"):                           502,
+	} {
+		e.up.err = err
+		expect(t, e.do(call{method: "POST", path: "/api/v1/commands", body: `{"command":"skip_prev"}`, hdr: bearer(admin)}), want)
+	}
+	e.up.err, e.up.confirm = nil, upstream.PlaybackChanged{Status: "paused"}
+	w := e.do(call{method: "POST", path: "/api/v1/commands", body: `{"command":"pause"}`, hdr: bearer(admin)})
+	if !strings.Contains(w.Body.String(), `"confirmed_by":"playback_changed"`) {
+		t.Fatalf("not confirmed: %s", w.Body)
+	}
+
+	log, _ := e.db.AuditLog(context.Background(), 1000)
+	var refused, confirmed bool
+	for _, a := range log {
+		refused = refused || (a.Target == "get_state" && a.Result == "400")
+		confirmed = confirmed || (a.Target == "pause" && a.Args["confirmed_by"] == "playback_changed")
+		if raw, _ := json.Marshal(a); strings.Contains(string(raw), "shub_") || strings.Contains(string(raw), "shs_") {
+			t.Fatalf("secret in audit log: %s", raw)
+		}
+	}
+	if !refused || !confirmed {
+		t.Fatalf("audit log missing entries: refused=%v confirmed=%v", refused, confirmed)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestAdminTokens(t *testing.T) {
+	e := newEnv(t)
+	e.pace = true
+	admin := e.token(auth.Admin)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/admin/tokens", hdr: bearer(admin), from: lan}), http.StatusForbidden)
+
+	w := e.do(call{method: "POST", path: "/api/v1/admin/tokens", body: `{"name":"phone","scopes":"control,read"}`, hdr: bearer(admin)})
+	expect(t, w, http.StatusCreated)
+	var created struct {
+		ID    int64  `json:"id"`
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &created)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: bearer(created.Token)}), http.StatusOK)
+	if w := e.do(call{method: "GET", path: "/api/v1/admin/tokens", hdr: bearer(admin)}); strings.Contains(w.Body.String(), "shub_") {
+		t.Fatalf("token list leaks a secret: %s", w.Body)
+	}
+	for _, bad := range []string{`{"name":""}`, `{"name":"x","scopes":"root"}`, `{"name":"x","expires_days":-1}`} {
+		expect(t, e.do(call{method: "POST", path: "/api/v1/admin/tokens", body: bad, hdr: bearer(admin)}), http.StatusBadRequest)
+	}
+	id := strings.TrimSpace(strings.Split(w.Body.String(), ",")[0][len(`{"id":`):])
+	expect(t, e.do(call{method: "DELETE", path: "/api/v1/admin/tokens/" + id, hdr: bearer(admin)}), http.StatusNoContent)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/state", hdr: bearer(created.Token)}), http.StatusUnauthorized)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/admin/audit?limit=5", hdr: bearer(admin)}), http.StatusOK)
+}
+
+func TestBodyLimits(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(auth.Control)
+	big := `{"command":"pause","args":{"uri":"` + strings.Repeat("a", maxBody) + `"}}`
+	expect(t, e.do(call{method: "POST", path: "/api/v1/commands", body: big, hdr: bearer(tok)}), http.StatusRequestEntityTooLarge)
+	expect(t, e.do(call{method: "POST", path: "/api/v1/commands", body: `{"command":"pause"}{}`, hdr: bearer(tok)}), http.StatusBadRequest)
+	c := call{method: "POST", path: "/api/v1/commands", body: `{"command":"pause"}`, hdr: bearer(tok)}
+	c.hdr["Content-Type"] = "text/plain"
+	expect(t, e.do(c), http.StatusUnsupportedMediaType)
+	expect(t, e.do(call{method: "GET", path: "/api/v1/queue?limit=81", hdr: bearer(e.token(auth.Read))}), http.StatusBadRequest)
+}
+
+func TestSSE(t *testing.T) {
+	e := newEnv(t)
+	e.s.keepalive = 50 * time.Millisecond
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	tok := e.token(auth.Read)
+	open := func() (*http.Response, *bufio.Reader) {
+		r, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
+		r.Host = host
+		r.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, bufio.NewReader(resp.Body)
+	}
+	nextEvent := func(br *bufio.Reader) string {
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return "EOF"
+			}
+			if name, ok := strings.CutPrefix(line, "event: "); ok && name != "ping\n" {
+				return strings.TrimSpace(name)
+			}
+		}
+	}
+	resp, br := open()
+	defer func() { _ = resp.Body.Close() }()
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("Content-Type %q", ct)
+	}
+	if ev := nextEvent(br); ev != "snapshot" {
+		t.Fatalf("first event %q", ev)
+	}
+	e.bus.Publish(upstream.CommandResult{Command: "pause"}) // not for clients
+	e.bus.Publish(upstream.TrackChanged{})
+	if ev := nextEvent(br); ev != "track_changed" {
+		t.Fatalf("got %q, want track_changed", ev)
+	}
+
+	var extra []*http.Response
+	for range maxSSE - 1 {
+		r, b := open()
+		extra = append(extra, r)
+		nextEvent(b)
+	}
+	r5, _ := open()
+	if r5.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("5th stream: %d", r5.StatusCode)
+	}
+	_ = r5.Body.Close()
+	for _, r := range extra {
+		_ = r.Body.Close()
+	}
+
+	// Revoking the token ends its stream at the next keepalive.
+	toks, _ := e.db.Tokens(context.Background())
+	for _, tk := range toks {
+		_ = e.db.RevokeToken(context.Background(), tk.ID, e.clock.Now())
+	}
+	done := make(chan string, 1)
+	go func() { done <- nextEvent(br) }()
+	select {
+	case ev := <-done:
+		if ev != "EOF" {
+			t.Fatalf("stream went on after revocation: %q", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream not closed after revocation")
+	}
+}
+
+func TestTLSOnly13(t *testing.T) {
+	dir := t.TempDir()
+	if err := auth.InitCerts(dir, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := auth.LoadServer(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewHTTPServer("127.0.0.1:0", http.NotFoundHandler(), cert, slog.New(slog.DiscardHandler))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	defer func() { _ = srv.Close() }()
+	for v, wantOK := range map[uint16]bool{tls.VersionTLS12: false, tls.VersionTLS13: true} {
+		c, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{MinVersion: v, MaxVersion: v, InsecureSkipVerify: true}) //nolint:gosec // test: checking the server's versions
+		if (err == nil) != wantOK {
+			t.Errorf("TLS %x: err=%v, want ok=%v", v, err, wantOK)
+		}
+		if c != nil {
+			_, _ = io.WriteString(c, "")
+			_ = c.Close()
+		}
+	}
+}

@@ -14,19 +14,19 @@ import (
 // Snapshot is an immutable copy of the current state. Slices and maps inside it are
 // shared between snapshots and must not be modified.
 type Snapshot struct {
-	Connected  bool // upstream WS up
-	LoggedIn   bool
-	DeviceName string
-	IsActive   bool
+	Connected  bool   `json:"connected"` // upstream WS up
+	LoggedIn   bool   `json:"logged_in"`
+	DeviceName string `json:"device_name"`
+	IsActive   bool   `json:"is_active"`
 
-	Status           string // idle | playing | paused | buffering ("" = unknown)
-	Item             upstream.Entity
-	Context          upstream.Entity
-	Position         upstream.Position
-	Volume           int
-	Options          upstream.Options
-	AvailableActions map[string]json.RawMessage
-	Queue            upstream.QueueChanged
+	Status           string                     `json:"status"` // idle | playing | paused | buffering ("" = unknown)
+	Item             upstream.Entity            `json:"item"`
+	Context          upstream.Entity            `json:"context"`
+	Position         upstream.Position          `json:"position"`
+	Volume           int                        `json:"volume"`
+	Options          upstream.Options           `json:"options"`
+	AvailableActions map[string]json.RawMessage `json:"available_actions"`
+	Queue            upstream.QueueChanged      `json:"queue"`
 }
 
 // State owns the snapshot. Run is its only writer; Snapshot may be called from anywhere.

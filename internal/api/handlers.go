@@ -1,0 +1,321 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"soloist-hub/internal/auth"
+	"soloist-hub/internal/store"
+)
+
+func (s *Server) health(q *req) {
+	q.skipAudit = true // liveness probes would flood the audit log; failures are still audited
+	q.json(http.StatusOK, map[string]bool{"ok": true})
+}
+
+// status: hub and upstream state. shortcut: no Soloist build expiry yet, that is
+// internal/health in M6.
+func (s *Server) status(q *req) {
+	snap := s.state.Snapshot()
+	q.json(http.StatusOK, map[string]any{
+		"upstream_connected": snap.Connected,
+		"logged_in":          snap.LoggedIn,
+		"events_dropped":     s.bus.Dropped(),
+		"events_blocked":     s.bus.Blocked(), // times the logger made upstream wait
+	})
+}
+
+func (s *Server) getState(q *req) { q.json(http.StatusOK, s.state.Snapshot()) }
+
+// intParam reads an optional integer query parameter within [lo, hi].
+func intParam(q *req, name string, def, lo, hi int) (int, bool) {
+	v := q.r.URL.Query().Get(name)
+	if v == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		q.fail(http.StatusBadRequest, name+" must be an integer from "+strconv.Itoa(lo)+" to "+strconv.Itoa(hi))
+		return 0, false
+	}
+	return n, true
+}
+
+func (s *Server) queue(q *req) {
+	limit, ok := intParam(q, "limit", 80, 1, 80)
+	if !ok {
+		return
+	}
+	qc := s.state.Snapshot().Queue
+	qc.Upcoming = qc.Upcoming[:min(limit, len(qc.Upcoming))]
+	q.json(http.StatusOK, qc)
+}
+
+// history: newest plays first. shortcut: limit only, no cursor; add `before=` when the
+// dashboard pages further back than 500 plays.
+func (s *Server) history(q *req) {
+	limit, ok := intParam(q, "limit", 50, 1, 500)
+	if !ok {
+		return
+	}
+	rows, err := s.db.History(q.r.Context(), limit)
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	type play struct {
+		StartedAt  time.Time `json:"started_at"`
+		EndedAt    time.Time `json:"ended_at"`
+		URI        string    `json:"uri"`
+		Name       string    `json:"name"`
+		Artists    string    `json:"artists"`
+		Album      string    `json:"album"`
+		Source     string    `json:"source"`
+		ContextURI string    `json:"context_uri"`
+		ListenedMs int64     `json:"listened_ms"`
+		Completed  bool      `json:"completed"`
+		Skipped    bool      `json:"skipped"`
+		Seeks      int       `json:"seeks"`
+	}
+	out := make([]play, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, play{r.StartedAt, r.EndedAt, r.URI, r.Name, r.Artists, r.Album, r.Source, r.ContextURI, r.ListenedMs, r.Completed, r.Skipped, r.Seeks})
+	}
+	q.json(http.StatusOK, out)
+}
+
+func (s *Server) topTracks(q *req)  { s.top(q, s.db.TopTracks) }
+func (s *Server) topArtists(q *req) { s.top(q, s.db.TopArtists) }
+
+func (s *Server) top(q *req, fn func(context.Context, time.Time, int) ([]store.Top, error)) {
+	days, ok := intParam(q, "days", 30, 1, 3650)
+	if !ok {
+		return
+	}
+	limit, ok := intParam(q, "limit", 10, 1, 100)
+	if !ok {
+		return
+	}
+	tops, err := fn(q.r.Context(), q.now.AddDate(0, 0, -days), limit)
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	type top struct {
+		Name       string `json:"name"`
+		Artists    string `json:"artists,omitempty"`
+		Plays      int    `json:"plays"`
+		ListenedMs int64  `json:"listened_ms"`
+	}
+	out := make([]top, 0, len(tops))
+	for _, t := range tops {
+		out = append(out, top(t))
+	}
+	q.json(http.StatusOK, out)
+}
+
+func (s *Server) internal(q *req, err error) {
+	s.log.Error("request failed", "err", err, "request_id", q.rid)
+	q.fail(http.StatusInternalServerError, "internal error")
+}
+
+// createSession exchanges a token or pairing code for a session cookie and CSRF token.
+func (s *Server) createSession(q *req) {
+	var body struct {
+		Token string `json:"token"`
+		Code  string `json:"code"`
+		Name  string `json:"name"`
+	}
+	if blocked, wait := s.lockout.Blocked(q.ip); blocked {
+		q.w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds()+0.999)))
+		q.fail(http.StatusTooManyRequests, "too many failed logins")
+		return
+	}
+	if !q.decode(&body) {
+		return
+	}
+	if (body.Token == "") == (body.Code == "") {
+		q.fail(http.StatusBadRequest, "send exactly one of token or code")
+		return
+	}
+	if body.Name != "" && !auth.ValidName(body.Name) {
+		q.fail(http.StatusBadRequest, "invalid name")
+		return
+	}
+	ctx := q.r.Context()
+	sess := store.Session{Name: body.Name, ExpiresAt: q.now.Add(sessionLifetime)}
+	var err error
+	if body.Token != "" {
+		q.target = "token"
+		var t store.Token
+		t, err = s.db.ValidToken(ctx, auth.Hash(body.Token), q.now)
+		sess.TokenID, sess.Scopes = t.ID, t.Scopes
+		if sess.Name == "" {
+			sess.Name = t.Name
+		}
+		if !t.ExpiresAt.IsZero() && t.ExpiresAt.Before(sess.ExpiresAt) {
+			sess.ExpiresAt = t.ExpiresAt
+		}
+	} else {
+		q.target = "pairing code"
+		sess.Scopes, err = s.db.UsePairingCode(ctx, auth.Hash(auth.NormalizeCode(body.Code)), q.now)
+		if sess.Name == "" {
+			sess.Name = "paired device"
+		}
+		if err == nil { // a token whose secret is never shown, so `token revoke` can end this session
+			_, hash := auth.NewSecret(auth.TokenPrefix)
+			sess.TokenID, err = s.db.CreateToken(ctx, sess.Name+" (paired)", hash, sess.Scopes, sess.ExpiresAt, q.now)
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		s.lockout.Fail(q.ip)
+		q.fail(http.StatusUnauthorized, "invalid or expired credentials")
+		return
+	}
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	secret, hash := auth.NewSecret(sessionPrefix)
+	csrf, csrfHash := auth.NewSecret("")
+	sess.CSRFHash = csrfHash
+	ua := q.r.UserAgent()
+	if len(ua) > 256 {
+		ua = ua[:256]
+	}
+	if _, err := s.db.CreateSession(ctx, hash, sess, ua, q.ip, q.now); err != nil {
+		s.internal(q, err)
+		return
+	}
+	s.lockout.Success(q.ip)
+	http.SetCookie(q.w, &http.Cookie{
+		Name: sessionCookie, Value: secret, Path: "/",
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		MaxAge: int(sess.ExpiresAt.Sub(q.now).Seconds()),
+	})
+	q.args = map[string]any{"name": sess.Name, "scopes": strings.Join(sess.Scopes, ",")}
+	q.json(http.StatusCreated, map[string]any{"csrf_token": csrf, "scopes": sess.Scopes, "expires_at": sess.ExpiresAt})
+}
+
+func (s *Server) deleteSession(q *req) {
+	if q.id.kind != "session" {
+		q.fail(http.StatusBadRequest, "not a session")
+		return
+	}
+	if err := s.db.DeleteSession(q.r.Context(), q.id.sessionID); err != nil {
+		s.internal(q, err)
+		return
+	}
+	http.SetCookie(q.w, &http.Cookie{Name: sessionCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	q.status = http.StatusNoContent
+	q.w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listTokens(q *req) {
+	toks, err := s.db.Tokens(q.r.Context())
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	type token struct {
+		ID         int64      `json:"id"`
+		Name       string     `json:"name"`
+		Scopes     []string   `json:"scopes"`
+		CreatedAt  time.Time  `json:"created_at"`
+		LastUsedAt *time.Time `json:"last_used_at"`
+		ExpiresAt  *time.Time `json:"expires_at"`
+		RevokedAt  *time.Time `json:"revoked_at"`
+	}
+	opt := func(t time.Time) *time.Time {
+		if t.IsZero() {
+			return nil
+		}
+		return &t
+	}
+	out := make([]token, 0, len(toks))
+	for _, t := range toks {
+		out = append(out, token{t.ID, t.Name, t.Scopes, t.CreatedAt, opt(t.LastUsedAt), opt(t.ExpiresAt), opt(t.RevokedAt)})
+	}
+	q.json(http.StatusOK, out)
+}
+
+func (s *Server) createToken(q *req) {
+	var body struct {
+		Name        string `json:"name"`
+		Scopes      string `json:"scopes"`
+		ExpiresDays int    `json:"expires_days"`
+	}
+	if !q.decode(&body) {
+		return
+	}
+	if body.Scopes == "" {
+		body.Scopes = auth.Read
+	}
+	scopes, err := auth.ParseScopes(body.Scopes)
+	if err != nil || !auth.ValidName(body.Name) || body.ExpiresDays < 0 || body.ExpiresDays > 3650 {
+		q.fail(http.StatusBadRequest, "need a name (1-64 printable chars), valid scopes and expires_days 0-3650")
+		return
+	}
+	var expires time.Time
+	if body.ExpiresDays > 0 {
+		expires = q.now.AddDate(0, 0, body.ExpiresDays)
+	}
+	secret, hash := auth.NewSecret(auth.TokenPrefix)
+	id, err := s.db.CreateToken(q.r.Context(), body.Name, hash, scopes, expires, q.now)
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	q.target = strconv.FormatInt(id, 10)
+	q.args = map[string]any{"name": body.Name, "scopes": strings.Join(scopes, ",")}
+	q.json(http.StatusCreated, map[string]any{"id": id, "token": secret, "scopes": scopes})
+}
+
+func (s *Server) revokeToken(q *req) {
+	q.target = q.r.PathValue("id")
+	id, err := strconv.ParseInt(q.target, 10, 64)
+	if err != nil {
+		q.fail(http.StatusBadRequest, "invalid id")
+		return
+	}
+	switch err := s.db.RevokeToken(q.r.Context(), id, q.now); {
+	case errors.Is(err, store.ErrNotFound):
+		q.fail(http.StatusNotFound, "no such active token")
+	case err != nil:
+		s.internal(q, err)
+	default:
+		q.status = http.StatusNoContent
+		q.w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (s *Server) auditLog(q *req) {
+	limit, ok := intParam(q, "limit", 100, 1, 1000)
+	if !ok {
+		return
+	}
+	entries, err := s.db.AuditLog(q.r.Context(), limit)
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	type entry struct {
+		At        time.Time      `json:"at"`
+		Actor     string         `json:"actor"`
+		ActorKind string         `json:"actor_kind"`
+		Action    string         `json:"action"`
+		Target    string         `json:"target"`
+		Args      map[string]any `json:"args"`
+		Result    string         `json:"result"`
+		IP        string         `json:"ip"`
+	}
+	out := make([]entry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, entry{e.At, e.Actor, e.ActorKind, e.Action, e.Target, e.Args, e.Result, e.IP})
+	}
+	q.json(http.StatusOK, out)
+}
