@@ -32,16 +32,22 @@
     ip: string;
   }
 
-  // Plain words for each scope (security.md §3). search waits for M5, so it isn't offered.
+  // Plain words for each scope (security.md §3).
   const SCOPES = [
     ["read", "See what's playing, the queue, history and stats"],
     ["control", "Play, pause, skip, seek, shuffle, repeat and add to the queue"],
     ["volume", "Change the volume, up to the ceiling"],
+    ["search", "Search Spotify with the hub's connected account"],
     ["admin", "Manage access and stop the speaker (only on this computer)"],
   ] as const;
 
   let kind = $state<"pair" | "token">("pair");
-  let picked = $state<Record<string, boolean>>({ read: true, control: true, volume: true });
+  let picked = $state<Record<string, boolean>>({
+    read: true,
+    control: true,
+    volume: true,
+    search: true,
+  });
   let name = $state("");
   let days = $state(0);
   let busy = $state(false);
