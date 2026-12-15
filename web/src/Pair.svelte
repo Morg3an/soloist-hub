@@ -2,7 +2,11 @@
   import { explain, signIn } from "./lib/api";
   import { refresh, start } from "./lib/live.svelte";
 
-  let secret = $state("");
+  // A QR code from the Access page opens /#/pair/XXXX-XXXX: take the code, then drop it from
+  // the address bar (the fragment never reaches the server; the code works once).
+  const linked = /^#\/pair\/([0-9A-Za-z]{4}-[0-9A-Za-z]{4})$/.exec(location.hash)?.[1];
+  if (linked) history.replaceState(null, "", location.pathname);
+  let secret = $state(linked ?? "");
   let name = $state("");
   let error = $state("");
   let busy = $state(false);
@@ -75,7 +79,7 @@
     font-size: 14px;
   }
   label span {
-    color: var(--fg-2);
+    color: var(--fg-1);
   }
   input {
     min-height: 44px;

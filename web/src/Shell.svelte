@@ -1,5 +1,16 @@
 <script lang="ts">
-  import { ChartColumn, Clock, ListMusic, LogOut, Speaker, Spotlight } from "@lucide/svelte";
+  import {
+    ChartColumn,
+    Clock,
+    KeyRound,
+    ListMusic,
+    LogOut,
+    Settings as Cog,
+    Speaker,
+    Spotlight,
+  } from "@lucide/svelte";
+  import Access from "./Access.svelte";
+  import Settings from "./Settings.svelte";
   import Device from "./Device.svelte";
   import History from "./History.svelte";
   import { signOut } from "./lib/api";
@@ -18,7 +29,12 @@
     { view: "stats", label: "Stats", icon: ChartColumn },
     { view: "history", label: "History", icon: Clock },
     { view: "device", label: "Device", icon: Speaker },
-  ] as const;
+    { view: "access", label: "Access", icon: KeyRound, admin: true },
+    { view: "settings", label: "Settings", icon: Cog, admin: true },
+  ];
+
+  // Admin pages only appear where admin works: on this computer (loopback).
+  const admin = $derived(!!live.status?.you.admin);
 
   const DAY = 86_400_000;
   const snap = $derived(live.snap);
@@ -93,10 +109,11 @@
   <a class="brand" href="#/stage">
     <img src="/favicon.svg" alt="" width="24" height="24" />soloist-hub
   </a>
-  {#each NAV as n (n.view)}
+  {#each NAV.filter((n) => !n.admin || admin) as n (n.view)}
     <a
       href={`#/${n.view}`}
       class:active={route.view === n.view}
+      class:admin={n.admin}
       aria-current={route.view === n.view ? "page" : undefined}
     >
       <n.icon size={20} /><span>{n.label}</span>
@@ -140,11 +157,16 @@
   {:else if route.view === "queue"}<Queue />
   {:else if route.view === "stats"}<Stats />
   {:else if route.view === "history"}<History />
-  {:else}<Device />{/if}
+  {:else if route.view === "device"}<Device />
+  {:else if admin && route.view === "access"}<Access />
+  {:else if admin}<Settings />
+  {:else}<p class="muted">
+      Only an admin signed in on the hub's own computer can open this page.
+    </p>{/if}
+  {#if player.error}<p class="toast" role="alert">{player.error}</p>{/if}
 </main>
 
-{#if route.view !== "stage"}<div class="player"><PlayerBar /></div>{/if}
-{#if player.error}<p class="toast" role="alert">{player.error}</p>{/if}
+{#if route.view !== "stage"}<aside class="player" aria-label="Player"><PlayerBar /></aside>{/if}
 
 <style>
   .top {
@@ -220,8 +242,9 @@
     color: var(--fg-0);
   }
   .brand,
-  .foot {
-    display: none;
+  .foot,
+  nav a.admin {
+    display: none; /* admin pages are desktop-only: admin only counts on the hub's computer */
   }
   main {
     padding: 16px 16px 168px;
@@ -301,6 +324,9 @@
       margin-bottom: 16px;
       color: var(--fg-0);
       font-weight: 700;
+    }
+    nav a.admin {
+      display: grid;
     }
     .foot {
       display: flex;

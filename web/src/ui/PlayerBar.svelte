@@ -12,7 +12,7 @@
 
 <!-- Mini player on every view but the Stage; the cover and title lead back to it. -->
 <div class="bar">
-  <a class="now" href="#/stage" aria-label="Open the stage">
+  <a class="now" href="#/stage" title="Open the stage">
     <span class="art">
       {#if cover}<img src={cover} alt="" />{/if}
     </span>

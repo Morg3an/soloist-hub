@@ -1,5 +1,13 @@
 // Hash routes (#/queue …): no server routes needed, and reloads keep the view.
-export const VIEWS = ["stage", "queue", "stats", "history", "device"] as const;
+export const VIEWS = [
+  "stage",
+  "queue",
+  "stats",
+  "history",
+  "device",
+  "access",
+  "settings",
+] as const;
 export type View = (typeof VIEWS)[number];
 
 const parse = (): View => {

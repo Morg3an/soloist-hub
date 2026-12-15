@@ -19,10 +19,10 @@ Versions below were checked on **2026-12-14**; the lockfiles are the source of t
 | Tool | Version | Install (Fedora) |
 |---|---|---|
 | Go | **1.27.5** (latest stable; 1.26.x still supported) | `go.mod`: `go 1.27` + `toolchain go1.27.5` (auto-downloads, checksum-verified) — or `sudo dnf install golang` if Fedora's is current |
-| Node.js | current **LTS** | `sudo dnf install nodejs` or `fnm install --lts` |
+| Firefox | current | `sudo dnf install firefox` (already on Fedora Workstation and GitHub's Ubuntu runners); `make e2e` drives it headless |
 | Bun | latest stable | download the release zip + `SHASUMS256.txt` from github.com/oven-sh/bun/releases, verify with `sha256sum -c`, put `bun` in `~/.local/bin` (avoids piping an install script into bash); later updates via `bun upgrade` |
 
-Bun is the package manager and script runner for `web/`. Node LTS stays installed only because the Playwright test runner officially targets Node; everything else (`bun run dev`, `bun run build`, `bunx vitest`) runs under Bun.
+Bun is the package manager and script runner for `web/`. Node isn't needed: the end-to-end check (`web/e2e/e2e.ts`) is a Bun script that drives the system Firefox over WebDriver BiDi, so there is no Playwright and no browser download (decided 2026-12-15).
 
 `go.mod` pins the toolchain so every machine and CI builds with the same patched compiler.
 
@@ -55,24 +55,21 @@ go mod tidy && go mod verify
 | `vite`, `@sveltejs/vite-plugin-svelte` | dev | build |
 | `typescript`, `svelte-check` | dev | types (TypeScript stays on 6.x: 7.x is the Go-native compiler without the JS API `svelte-check` uses) |
 | `@lucide/svelte` | dep | icons |
-| `@fontsource/figtree`, `@fontsource/jetbrains-mono` | dep | self-hosted fonts (no CDN) |
-| `bits-ui` | dep | headless accessible primitives |
-| `qrcode` | dep | token QR on Access page |
-| `vitest`, `@testing-library/svelte`, `jsdom` | dev | unit tests |
-| `@playwright/test` | dev | e2e |
-| `eslint`, `eslint-plugin-svelte`, `typescript-eslint`, `prettier`, `prettier-plugin-svelte` | dev | lint/format |
+| `@fontsource-variable/figtree` | dep | the UI font, self-hosted under `/assets` (no CDN; the CSP's `default-src 'self'` covers it). One variable file per subset instead of one per weight. Mono text uses the system monospace font. |
+| `uqr` | dep | QR codes on the Access page (pairing link, new access key). No dependencies, ESM, typed; gives a module matrix that `ui/Qr.svelte` draws as SVG attributes, so the CSP needs no inline styles. Chosen over the planned `qrcode`, which pulls in three packages including a CLI argument parser. |
+| `vitest` | dev | unit tests |
+| `axe-core` | dev | accessibility rules (the engine behind Lighthouse's accessibility score), injected into headless Firefox by `make e2e`; zero violations required on every view at 1280 and 360 px. No dependencies. Replaces the planned `@playwright/test`. |
+| `eslint`, `@eslint/js`, `typescript-eslint`, `eslint-plugin-svelte`, `globals` | dev | lint (`make lint`); `eslint-plugin-svelte` enforces "no `{@html}`" (AGENTS.md). The bulk of `bun.lock`, dev-only, never shipped. |
+| `prettier`, `prettier-plugin-svelte` | dev | format |
 
-Added so far (M4 slice 1): `svelte`, `@lucide/svelte`, `vite`, `@sveltejs/vite-plugin-svelte`, `typescript`, `svelte-check`, `vitest`, `prettier`, `prettier-plugin-svelte`. The rest come with the slice that needs them.
+Not added: `bits-ui` (native elements were enough), `@testing-library/svelte`/`jsdom` (logic lives in plain modules with unit tests; views are checked by `make e2e`), `@fontsource/jetbrains-mono`.
 
 Install (latest at time of adding, then locked):
 ```bash
 cd web
-bun add --exact svelte@latest @lucide/svelte@latest @fontsource/figtree@latest \
-         @fontsource/jetbrains-mono@latest bits-ui@latest qrcode@latest
-bun add --dev --exact vite@latest @sveltejs/vite-plugin-svelte@latest typescript@latest svelte-check@latest \
-            vitest@latest @testing-library/svelte@latest jsdom@latest @playwright/test@latest \
-            eslint@latest eslint-plugin-svelte@latest typescript-eslint@latest \
-            prettier@latest prettier-plugin-svelte@latest
+bun add --exact svelte @lucide/svelte @fontsource-variable/figtree uqr
+bun add --dev --exact vite @sveltejs/vite-plugin-svelte typescript@6 svelte-check vitest axe-core \
+            eslint @eslint/js typescript-eslint eslint-plugin-svelte globals prettier prettier-plugin-svelte
 ```
 Commit `web/bun.lock` (Bun's text lockfile) and install in CI with `bun install --frozen-lockfile`.
 
@@ -84,7 +81,7 @@ saveTextLockfile = true         # reviewable bun.lock diffs
 minimumReleaseAge = 604800      # seconds = 7 days cool-down against fresh malicious publishes
                                 # (check the key against your Bun version's docs; needs a recent Bun)
 ```
-Bun **does not run dependency lifecycle scripts** (`postinstall` etc.) unless the package is listed in `trustedDependencies` in `package.json`. Keep that list empty by default and add entries only after review (e.g. nothing for Playwright — install its browsers explicitly with `bunx playwright install chromium`).
+Bun **does not run dependency lifecycle scripts** (`postinstall` etc.) unless the package is listed in `trustedDependencies` in `package.json`. Keep that list empty by default and add entries only after review; today it is empty.
 
 ## 4. Security & malware tooling (required)
 
@@ -152,7 +149,7 @@ make lint test sec
 ```
 
 ## 6. CI plugins (GitHub Actions)
-- `actions/checkout`, `actions/setup-go`, `oven-sh/setup-bun`, `actions/setup-node` (Playwright job only) — **pinned by full commit SHA**, Renovate keeps them current.
+- `actions/checkout`, `actions/setup-go`, `oven-sh/setup-bun` — **pinned by full commit SHA**, Renovate keeps them current.
 - `github/codeql-action` (Go + JS/TS) for extra SAST.
 - Workflow `permissions: {}` at top, grant per job (`contents: read` default; `id-token: write` only on release for cosign).
 - `step-security/harden-runner` in audit mode to log egress from CI jobs.

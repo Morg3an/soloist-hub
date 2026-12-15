@@ -33,6 +33,8 @@ export const getState = () => call<Snapshot>("GET", "/state");
 export const getStatus = () => call<Status>("GET", "/status");
 
 export const get = <T>(path: string) => call<T>("GET", path);
+export const post = <T>(path: string, body: unknown) => call<T>("POST", path, body);
+export const del = (path: string) => call<null>("DELETE", path);
 
 export const command = (name: string, args?: Record<string, unknown>) =>
   call<unknown>("POST", "/commands", args ? { command: name, args } : { command: name });

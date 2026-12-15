@@ -46,6 +46,15 @@ export interface Status {
   hub: { version: string; started_at: string };
   upstream?: { connects: number; events: number; unknown: number; invalid: number };
   soloist?: { version: string; built_at: string; expires_at: string };
+  you: { name: string; scopes: string[]; admin: boolean }; // admin: effective, i.e. on loopback
+  settings: {
+    volume_step: number;
+    play_threshold_ms: number;
+    session_idle_hours: number;
+    session_days: number;
+    audit_days: number;
+    pairing_minutes: number;
+  };
 }
 
 export type Repeat = "off" | "context" | "track";
