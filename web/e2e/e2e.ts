@@ -245,6 +245,54 @@ try {
     "stats switch to a week",
   );
 
+  // Command bar: / and Ctrl+K open it; this scratch hub has no Spotify, so text commands
+  // run and search explains how to connect.
+  const key = (k: string, ctrl = false) =>
+    js(
+      `document.body.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(k)}, ctrlKey: ${ctrl}, bubbles: true }))`,
+    );
+  const closeBar = async (what: string) => {
+    await click("dialog [aria-label=Close]");
+    await waitFor(`!document.querySelector("dialog[open]")`, what);
+  };
+  await key("/");
+  await waitFor(
+    `document.activeElement === document.querySelector("dialog[open] input")`,
+    "/ opens the command bar, input focused",
+  );
+  await a11y("command bar at 1280 px");
+  await type("dialog input", "lofi");
+  await waitFor(
+    `document.querySelector("dialog").textContent.includes("Search needs a Spotify account")`,
+    "search without Spotify says how to connect it",
+  );
+  await type("dialog input", "pause");
+  await js(`document.querySelector("dialog form").requestSubmit()`);
+  await waitFor(
+    `document.querySelector("dialog .status").textContent.trim() === "Paused"`,
+    "a typed command runs and replies",
+  );
+  await waitFor(
+    `fetch("/api/v1/admin/audit?limit=5&changes=1").then((r) => r.json()).then((l) => l.some((a) => a.action === "POST /api/v1/intent" && a.target === "pause" && a.result === "202"))`,
+    "the typed pause reaches the hub and Soloist",
+  );
+  await shot("command-bar-1280");
+  await closeBar("Close shuts the command bar");
+  await key("k", true);
+  await waitFor(`document.querySelector("dialog[open]")`, "Ctrl+K opens the command bar");
+  await closeBar("and it closes again");
+  await viewport(360, 780);
+  await click("[aria-label='Search and commands']");
+  await waitFor(`document.querySelector("dialog[open]")`, "the phone's search button opens it");
+  await a11y("command bar at 360 px");
+  const barRight = await js<number>(
+    `document.querySelector("dialog").getBoundingClientRect().right`,
+  );
+  check(barRight <= 360, "command bar fits 360 px", `right edge at ${barRight}px`);
+  await shot("command-bar-360");
+  await closeBar("the phone can close it");
+  await viewport(1280, 800);
+
   // Access: a pairing code, then an access key shown once.
   await js(`location.hash = "#/access"`);
   await waitFor(`document.querySelector("form button.primary")`, "access page loads");

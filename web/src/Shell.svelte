@@ -5,6 +5,7 @@
     KeyRound,
     ListMusic,
     LogOut,
+    Search,
     Settings as Cog,
     Speaker,
     Spotlight,
@@ -21,7 +22,10 @@
   import Queue from "./Queue.svelte";
   import Stage from "./Stage.svelte";
   import Stats from "./Stats.svelte";
+  import CommandBar from "./ui/CommandBar.svelte";
   import PlayerBar from "./ui/PlayerBar.svelte";
+
+  let bar: { open: () => void } | undefined = $state();
 
   const NAV = [
     { view: "stage", label: "Stage", icon: Spotlight },
@@ -102,6 +106,9 @@
     {liveText}
   </span>
   <span class="device">{snap?.device_name ?? ""}</span>
+  <button class="out" onclick={() => bar?.open()} aria-label="Search and commands">
+    <Search size={20} />
+  </button>
   <button class="out" onclick={leave} aria-label="Sign out"><LogOut size={20} /></button>
 </header>
 
@@ -109,6 +116,9 @@
   <a class="brand" href="#/stage">
     <img src="/favicon.svg" alt="" width="24" height="24" />soloist-hub
   </a>
+  <button class="find" onclick={() => bar?.open()}>
+    <Search size={20} /><span>Search</span><kbd>/</kbd>
+  </button>
   {#each NAV.filter((n) => !n.admin || admin) as n (n.view)}
     <a
       href={`#/${n.view}`}
@@ -167,6 +177,8 @@
 </main>
 
 {#if route.view !== "stage"}<aside class="player" aria-label="Player"><PlayerBar /></aside>{/if}
+
+<CommandBar bind:this={bar} />
 
 <style>
   .top {
@@ -242,6 +254,7 @@
     color: var(--fg-0);
   }
   .brand,
+  .find,
   .foot,
   nav a.admin {
     display: none; /* admin pages are desktop-only: admin only counts on the hub's computer */
@@ -327,6 +340,32 @@
     }
     nav a.admin {
       display: grid;
+    }
+    .find {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      align-items: center;
+      gap: 12px;
+      min-height: 40px;
+      margin-bottom: 8px;
+      padding: 0 12px;
+      border: 1px solid rgb(255 255 255 / 8%);
+      border-radius: var(--radius-card);
+      background: transparent;
+      color: var(--fg-1);
+      font-size: 15px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .find:hover {
+      color: var(--fg-0);
+    }
+    kbd {
+      padding: 0 6px;
+      border: 1px solid var(--bg-3);
+      border-radius: 4px;
+      font-family: var(--mono);
+      font-size: 12px;
     }
     .foot {
       display: flex;

@@ -60,3 +60,28 @@ export interface Status {
 }
 
 export type Repeat = "off" | "context" | "track";
+
+// GET /search (webapi.Item): up to 5 of each kind.
+export interface SearchItem {
+  uri: string;
+  name: string;
+  artists?: string[];
+  album?: string;
+  owner?: string;
+  explicit?: boolean;
+  duration_ms?: number;
+  image?: string;
+}
+export interface SearchResults {
+  tracks: SearchItem[];
+  albums: SearchItem[];
+  playlists: SearchItem[];
+  episodes: SearchItem[];
+}
+// POST /intent
+export interface IntentReply {
+  reply: string;
+  confirmed: boolean;
+  item?: SearchItem;
+  alternatives?: SearchItem[];
+}

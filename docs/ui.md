@@ -83,7 +83,7 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 - Context chip: "Playing from *Playlist name*" / "Autoplay".
 - "Open in Spotify" pill: opens the item on `open.spotify.com` in a new tab (`rel="noopener noreferrer"`). The link is built only from a validated URI (known type, 22-character base62 ID), never from free text, so it can't point anywhere else. Also on queue, history and stats rows.
 - Spotlight state + "live" dot (green = connected, spotlight-amber = reconnecting, grey = down).
-- `Ctrl+K` / `/` command bar (M5): "play …", "queue …", "volume 30".
+- `Ctrl+K` / `/` command bar (M5): "play …", "queue …", "volume 30" (§4.8).
 
 ### 4.2 Queue
 - Previous (collapsed) · **Now** · Up next (up to 80, fetched with `get_queue`), each row with source tag: `context` / `queue` / `autoplay`.
@@ -118,6 +118,12 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 ### 4.7 Settings
 - Volume ceiling, quiet hours, play/skip thresholds, retention, theme (dark only v1; "dim stage" high-contrast variant), Web API connect/disconnect.
 
+### 4.8 Command bar (M5)
+- Opens over any view: `/` (when not typing in a field) or `Ctrl+K` / `⌘K`; the Search item in the desktop sidebar; the search button in the phone top bar (the five tabs stay). A native modal `<dialog>`: focus stays inside, `Esc` or Close shuts it.
+- Results appear 400 ms after typing stops (`/search`, at least 2 characters): Songs, Albums, Playlists, Podcast episodes, 5 each, with an E badge on explicit items. Each row: Play, Queue (songs only: Soloist queues tracks only), Open in Spotify. For "play album …" or "queue …" only the name is searched.
+- Enter sends the text to `/intent`: a command as typed, anything else as `play <text>` (the best match). The reply ("Playing Blue – Artist") is announced; "Not this one?" lists the alternatives with the same buttons.
+- Without the `search` scope or a connected Spotify account, typing says which, and commands still work. Nothing typed is kept in the browser.
+
 ## 5. States & feedback
 | State | UI |
 |---|---|
@@ -138,6 +144,6 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 
 ## 7. Tech notes
 - Svelte 5 runes for stores: `playback`, `queue`, `health`, `session`; one SSE client module feeds them.
-- No external fonts/CDNs at runtime; only images from `i.scdn.co` allowed by CSP.
+- No external fonts/CDNs at runtime; only images from Spotify's CDNs (`https://*.scdn.co`, `https://*.spotifycdn.com`) allowed by CSP.
 - Built assets fingerprinted; served with long cache + `index.html` no-cache.
 - Component kit: headless (Bits UI or Melt UI) + own styles — no heavy design system.

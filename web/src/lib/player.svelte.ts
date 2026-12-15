@@ -71,7 +71,7 @@ export function onKey(e: KeyboardEvent): void {
     e.ctrlKey ||
     e.metaKey ||
     e.altKey ||
-    t.closest("input, textarea, select, button, a, summary")
+    t.closest("input, textarea, select, button, a, summary, dialog")
   )
     return;
   if (!ready() || player.busy) return;

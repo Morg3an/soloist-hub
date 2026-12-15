@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import OpenInSpotify from "./OpenInSpotify.svelte";
 
   let {
@@ -9,6 +10,8 @@
     tag = "",
     meta = "",
     current = false,
+    explicit = false,
+    actions,
   }: {
     cover: string | undefined;
     title: string;
@@ -17,6 +20,8 @@
     tag?: string;
     meta?: string;
     current?: boolean;
+    explicit?: boolean;
+    actions?: Snippet; // buttons before Open in Spotify
   } = $props();
 </script>
 
@@ -25,11 +30,16 @@
     {#if cover}<img src={cover} alt="" loading="lazy" />{/if}
   </div>
   <div class="text">
-    <b>{title}</b>
+    <b>
+      {#if explicit}<i class="e" aria-hidden="true">E</i><i class="sr-only">
+          Explicit:
+        </i>{/if}{title}
+    </b>
     <span>{subtitle}</span>
   </div>
   {#if tag}<em>{tag}</em>{/if}
   {#if meta}<small>{meta}</small>{/if}
+  {@render actions?.()}
   <OpenInSpotify {uri} />
 </li>
 
@@ -72,6 +82,20 @@
   b {
     font-size: 15px;
     font-weight: 600;
+  }
+  .e {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: var(--fg-1);
+    color: var(--bg-0);
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 700;
+    vertical-align: 1px;
   }
   .current b {
     color: var(--accent);
