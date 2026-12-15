@@ -98,7 +98,7 @@ func TestSignInAndRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") != redirect || q.Get("client_id") == "" || len(q.Get("state")) < 22 {
+	if q.Get("code_challenge_method") != "S256" || q.Get("scope") != "playlist-read-private user-library-read" || q.Get("redirect_uri") != redirect || q.Get("client_id") == "" || len(q.Get("state")) < 22 {
 		t.Fatalf("authorize URL %s", u)
 	}
 	if !errors.Is(c.Finish(ctx, "wrong", "code1", t0), ErrBadState) || len(f.forms) != 0 {
@@ -185,7 +185,7 @@ func connected(t *testing.T, search http.HandlerFunc) *Client {
 	c := newClient(t, &memKV{m: map[string][]byte{}}, 'k', f)
 	srv := httptest.NewServer(search)
 	t.Cleanup(srv.Close)
-	c.SearchURL = srv.URL
+	c.APIURL = srv.URL
 	u, _ := url.Parse(c.Begin(time.Unix(0, 0)))
 	if err := c.Finish(context.Background(), u.Query().Get("state"), "c", time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := calls[0].URL.Query()
-	if q.Get("q") != "Song" || q.Get("type") != "track,album,playlist,episode" || q.Get("limit") != "5" || q.Has("market") ||
+	if calls[0].URL.Path != "/search" || q.Get("q") != "Song" || q.Get("type") != "track,album,playlist,episode" || q.Get("limit") != "5" || q.Has("market") ||
 		calls[0].Header.Get("Authorization") != "Bearer at1" {
 		t.Fatalf("request %v %q", q, calls[0].Header.Get("Authorization"))
 	}
@@ -284,5 +284,47 @@ func TestSearchNotConnected(t *testing.T) {
 	c := newClient(t, &memKV{m: map[string][]byte{}}, 'k', &fakeSpotify{})
 	if _, err := c.Search(context.Background(), "x", time.Unix(0, 0)); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestLibrary(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Unix(1000, 0)
+	var got []string
+	c := connected(t, func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path+"?"+r.URL.RawQuery)
+		switch {
+		case r.URL.Path == "/me/playlists" && r.URL.Query().Get("offset") == "0":
+			_, _ = io.WriteString(w, `{"next":"https://api.spotify.com/v1/me/playlists?offset=50&limit=50","items":[null,
+			  {"uri":"spotify:playlist:`+id22+`","name":"Mine","owner":{"display_name":"Me"},"images":[{"url":"https://mosaic.scdn.co/60/x"}]}]}`)
+		case r.URL.Path == "/me/playlists":
+			_, _ = io.WriteString(w, `{"next":null,"items":[]}`)
+		case r.URL.Path == "/me/albums":
+			_, _ = io.WriteString(w, `{"next":null,"items":[null,{"added_at":"2026-01-01T00:00:00Z",
+			  "album":{"uri":"spotify:album:`+id22+`","name":"Record","artists":[{"name":"A"}],"images":[{"url":"https://i.scdn.co/image/a"}]}}]}`)
+		default:
+			w.WriteHeader(http.StatusForbidden) // e.g. a scope the account never granted
+		}
+	})
+
+	p, err := c.Playlists(ctx, 0, t0)
+	want := Page{Items: []Item{{URI: "spotify:playlist:" + id22, Name: "Mine", Owner: "Me", Image: "https://mosaic.scdn.co/60/x"}}, Next: 50}
+	if err != nil || !reflect.DeepEqual(p, want) {
+		t.Fatalf("playlists: %+v %v", p, err)
+	}
+	if p, err := c.Playlists(ctx, 50, t0); err != nil || p.Next != 0 || len(p.Items) != 0 {
+		t.Fatalf("last page: %+v %v", p, err)
+	}
+	a, err := c.Albums(ctx, 0, t0)
+	if err != nil || !reflect.DeepEqual(a, Page{Items: []Item{{URI: "spotify:album:" + id22, Name: "Record", Artists: []string{"A"}, Image: "https://i.scdn.co/image/a"}}}) {
+		t.Fatalf("albums: %+v %v", a, err)
+	}
+	wantCalls := []string{"/me/playlists?limit=50&offset=0", "/me/playlists?limit=50&offset=50", "/me/albums?limit=50&offset=0"}
+	if !reflect.DeepEqual(got, wantCalls) {
+		t.Fatalf("requests %v", got)
+	}
+	c.APIURL += "/forbidden"
+	if _, err := c.Albums(ctx, 0, t0); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("403: %v", err)
 	}
 }

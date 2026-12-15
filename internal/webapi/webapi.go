@@ -39,7 +39,14 @@ var (
 	ErrNotConnected = errors.New("spotify is not connected")
 	// ErrBadState means the callback doesn't belong to the sign-in this hub started.
 	ErrBadState = errors.New("unknown, used or expired spotify sign-in")
+	// ErrNotAllowed means Spotify refused a call (403): typically a permission the account
+	// granted before the hub asked for it; connecting again asks for it.
+	ErrNotAllowed = errors.New("spotify refused: connect spotify again to allow it")
 )
+
+// scopes are the Spotify permissions the hub asks for: read-only, for the Library view.
+// Search needs none.
+const scopes = "playlist-read-private user-library-read"
 
 // SlowDown means Spotify rate-limited the hub; no request goes out until Wait has passed.
 type SlowDown struct{ Wait time.Duration }
@@ -56,7 +63,7 @@ type KV interface {
 
 // Client signs in one Spotify account and hands out access tokens. Create it with New.
 type Client struct {
-	AuthURL, TokenURL, SearchURL string // Spotify's; tests point them at a fake
+	AuthURL, TokenURL, APIURL string // Spotify's; tests point them at a fake
 
 	clientID, redirect string
 	aead               cipher.AEAD
@@ -104,8 +111,8 @@ func New(clientID, redirect string, key []byte, kv KV) (*Client, error) {
 	}
 	return &Client{ // #nosec G101 -- Spotify's public endpoint URLs, not credentials
 		AuthURL: "https://accounts.spotify.com/authorize", TokenURL: "https://accounts.spotify.com/api/token",
-		SearchURL: "https://api.spotify.com/v1/search",
-		clientID:  clientID, redirect: redirect, aead: aead, kv: kv,
+		APIURL:   "https://api.spotify.com/v1",
+		clientID: clientID, redirect: redirect, aead: aead, kv: kv,
 		http: &http.Client{Timeout: 10 * time.Second},
 	}, nil
 }
@@ -128,7 +135,7 @@ func (c *Client) Begin(now time.Time) string {
 	return c.AuthURL + "?" + url.Values{
 		"client_id": {c.clientID}, "response_type": {"code"}, "redirect_uri": {c.redirect},
 		"code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])},
-		"state": {state},
+		"state": {state}, "scope": {scopes},
 	}.Encode()
 }
 
@@ -302,30 +309,28 @@ type Item struct {
 }
 
 // Search asks Spotify for q (1–250 characters, checked by the caller). Answers are kept for
-// a minute; after a 429 it returns *SlowDown without calling Spotify until the wait is over.
+// a minute.
 func (c *Client) Search(ctx context.Context, q string, now time.Time) (Results, error) {
 	key := strings.ToLower(q)
 	c.mu.Lock()
-	if now.Before(c.slowUntil) {
-		defer c.mu.Unlock()
-		return Results{}, &SlowDown{c.slowUntil.Sub(now)}
-	}
 	if hit, ok := c.cache[key]; ok && now.Before(hit.until) {
 		c.mu.Unlock()
 		return hit.r, nil
 	}
 	c.mu.Unlock()
-
-	r, err := c.search(ctx, q, now)
-	var se *spotifyError
-	if errors.As(err, &se) && se.Status == http.StatusUnauthorized { // token revoked early: refresh once
-		c.mu.Lock()
-		c.access = ""
-		c.mu.Unlock()
-		r, err = c.search(ctx, q, now)
+	var raw struct {
+		Tracks    page `json:"tracks"`
+		Albums    page `json:"albums"`
+		Playlists page `json:"playlists"`
+		Episodes  page `json:"episodes"`
 	}
-	if err != nil {
+	q2 := url.Values{"q": {q}, "type": {"track,album,playlist,episode"}, "limit": {"5"}}
+	if err := c.get(ctx, "/search?"+q2.Encode(), now, &raw); err != nil {
 		return Results{}, err
+	}
+	r := Results{
+		Tracks: raw.Tracks.items("track"), Albums: raw.Albums.items("album"),
+		Playlists: raw.Playlists.items("playlist"), Episodes: raw.Episodes.items("episode"),
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -341,23 +346,87 @@ func (c *Client) Search(ctx context.Context, q string, now time.Time) (Results, 
 	return r, nil
 }
 
-func (c *Client) search(ctx context.Context, q string, now time.Time) (Results, error) {
+// Page is one page of the account's library. Next is the offset of the following page;
+// 0 means there is none.
+type Page struct {
+	Items []Item `json:"items"`
+	Next  int    `json:"next,omitempty"`
+}
+
+const pageSize = 50 // Spotify's maximum per request
+
+// Playlists returns the playlists the account owns or follows, from offset.
+func (c *Client) Playlists(ctx context.Context, offset int, now time.Time) (Page, error) {
+	var raw page
+	if err := c.get(ctx, libraryPath("/me/playlists", offset), now, &raw); err != nil {
+		return Page{}, err
+	}
+	return Page{raw.items("playlist"), raw.next(offset)}, nil
+}
+
+// Albums returns the albums saved in the account's library, from offset.
+func (c *Client) Albums(ctx context.Context, offset int, now time.Time) (Page, error) {
+	var raw struct {
+		Items []*struct {
+			Album *rawItem `json:"album"`
+		} `json:"items"`
+		Next *string `json:"next"`
+	}
+	if err := c.get(ctx, libraryPath("/me/albums", offset), now, &raw); err != nil {
+		return Page{}, err
+	}
+	p := page{Next: raw.Next}
+	for _, it := range raw.Items {
+		if it != nil {
+			p.Items = append(p.Items, it.Album)
+		}
+	}
+	return Page{p.items("album"), p.next(offset)}, nil
+}
+
+func libraryPath(path string, offset int) string {
+	return path + "?" + url.Values{"limit": {strconv.Itoa(pageSize)}, "offset": {strconv.Itoa(offset)}}.Encode()
+}
+
+// get GETs path from the Web API into v. A 401 (token revoked before it expired) refreshes
+// the token and tries once more; after a 429 no call goes out until Retry-After has passed
+// (*SlowDown); a 403 is ErrNotAllowed.
+func (c *Client) get(ctx context.Context, path string, now time.Time, v any) error {
+	c.mu.Lock()
+	if now.Before(c.slowUntil) {
+		defer c.mu.Unlock()
+		return &SlowDown{c.slowUntil.Sub(now)}
+	}
+	c.mu.Unlock()
+	err := c.getOnce(ctx, path, now, v)
+	var se *spotifyError
+	if errors.As(err, &se) && se.Status == http.StatusUnauthorized {
+		c.mu.Lock()
+		c.access = ""
+		c.mu.Unlock()
+		err = c.getOnce(ctx, path, now, v)
+	}
+	return err
+}
+
+func (c *Client) getOnce(ctx context.Context, path string, now time.Time, v any) error {
 	tok, err := c.AccessToken(ctx, now)
 	if err != nil {
-		return Results{}, err
+		return err
 	}
-	u := c.SearchURL + "?" + url.Values{"q": {q}, "type": {"track,album,playlist,episode"}, "limit": {"5"}}.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.APIURL+path, nil)
 	if err != nil {
-		return Results{}, err
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Results{}, fmt.Errorf("spotify search: %w", err)
+		return fmt.Errorf("spotify api: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusTooManyRequests {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
 		wait := slowWait
 		if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
 			wait = min(time.Duration(n)*time.Second, 24*time.Hour)
@@ -365,24 +434,16 @@ func (c *Client) search(ctx context.Context, q string, now time.Time) (Results, 
 		c.mu.Lock()
 		c.slowUntil = now.Add(wait)
 		c.mu.Unlock()
-		return Results{}, &SlowDown{wait}
+		return &SlowDown{wait}
+	case http.StatusForbidden:
+		return ErrNotAllowed
+	default:
+		return &spotifyError{resp.StatusCode, "api"}
 	}
-	if resp.StatusCode != http.StatusOK {
-		return Results{}, &spotifyError{resp.StatusCode, "search"}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResults)).Decode(v); err != nil {
+		return fmt.Errorf("spotify api response: %w", err)
 	}
-	var raw struct {
-		Tracks    page `json:"tracks"`
-		Albums    page `json:"albums"`
-		Playlists page `json:"playlists"`
-		Episodes  page `json:"episodes"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResults)).Decode(&raw); err != nil {
-		return Results{}, fmt.Errorf("spotify search response: %w", err)
-	}
-	return Results{
-		Tracks: raw.Tracks.items("track"), Albums: raw.Albums.items("album"),
-		Playlists: raw.Playlists.items("playlist"), Episodes: raw.Episodes.items("episode"),
-	}, nil
+	return nil
 }
 
 type image struct {
@@ -391,23 +452,33 @@ type image struct {
 
 // page is Spotify's paging object; an entry can be null (e.g. a playlist that's gone).
 type page struct {
-	Items []*struct {
-		URI        string `json:"uri"`
-		Name       string `json:"name"`
-		Explicit   bool   `json:"explicit"`
-		DurationMS int    `json:"duration_ms"`
-		Artists    []struct {
-			Name string `json:"name"`
-		} `json:"artists"`
-		Album *struct {
-			Name   string  `json:"name"`
-			Images []image `json:"images"`
-		} `json:"album"`
-		Owner *struct {
-			DisplayName string `json:"display_name"`
-		} `json:"owner"`
+	Items []*rawItem `json:"items"`
+	Next  *string    `json:"next"` // URL of the next page, null on the last
+}
+
+func (p page) next(offset int) int {
+	if p.Next == nil || *p.Next == "" {
+		return 0
+	}
+	return offset + pageSize
+}
+
+type rawItem struct {
+	URI        string `json:"uri"`
+	Name       string `json:"name"`
+	Explicit   bool   `json:"explicit"`
+	DurationMS int    `json:"duration_ms"`
+	Artists    []struct {
+		Name string `json:"name"`
+	} `json:"artists"`
+	Album *struct {
+		Name   string  `json:"name"`
 		Images []image `json:"images"`
-	} `json:"items"`
+	} `json:"album"`
+	Owner *struct {
+		DisplayName string `json:"display_name"`
+	} `json:"owner"`
+	Images []image `json:"images"`
 }
 
 var playableURI = regexp.MustCompile(`^spotify:(track|album|playlist|episode):[0-9A-Za-z]{22}$`)
