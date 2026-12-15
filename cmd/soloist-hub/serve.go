@@ -60,18 +60,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	// one, as `cert init` without -host would, rather than exit and stop the logger with us.
 	if _, err := os.Stat(filepath.Join(*tlsDir, "server.pem")); errors.Is(err, os.ErrNotExist) {
 		if _, err := auth.InitCerts(*tlsDir, nil, time.Now()); err != nil {
-			return err
+			// The unit hides ca-key.pem from serve, so this needs `cert init` outside it.
+			return fmt.Errorf("no server certificate and can't create one (run `soloist-hub cert init`): %w", err)
 		}
 		log.Warn("created a loopback-only certificate; run `soloist-hub cert init -host ...` for LAN access", "ca", filepath.Join(*tlsDir, auth.CAFile))
 	}
 	cert, hosts, err := auth.LoadServer(*tlsDir)
 	if err != nil {
 		return err
-	}
-	for _, a := range addrs { // also refuses ":8443" (every interface): not a cert name
-		if h, _, _ := net.SplitHostPort(a); !slices.Contains(hosts, h) {
-			return fmt.Errorf("-listen %s: %s is not in the TLS certificate; run `soloist-hub cert init -host %s`", a, h, h)
-		}
 	}
 	db, err := store.Open(ctx, *dbPath)
 	if err != nil {
@@ -93,17 +89,24 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	go prune(ctx, db, log)
 
 	srv := api.NewHTTPServer(addrs[0], api.New(api.Config{Hosts: hosts, Port: port, MaxVolume: *maxVolume}, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
+	// The first address (loopback) is required. Any other that isn't in the certificate or
+	// can't be opened is skipped with an error, so a forgotten `cert init -host` or a VPN that
+	// isn't up yet doesn't stop the hub and its logger.
 	lc := net.ListenConfig{Control: freebind}
 	var lns []net.Listener
-	for _, a := range addrs {
-		ln, err := lc.Listen(ctx, "tcp", a)
-		if err != nil {
+	for i, a := range addrs {
+		ln, err := listenOne(ctx, lc, a, hosts)
+		if err == nil {
+			lns = append(lns, ln)
+			continue
+		}
+		if i == 0 {
 			for _, l := range lns {
 				_ = l.Close()
 			}
 			return err
 		}
-		lns = append(lns, ln)
+		log.Error("skipping listen address", "err", err)
 	}
 	srvErr := make(chan error, len(lns))
 	var bound []string
@@ -144,6 +147,19 @@ func listenAddrs(list string) (addrs []string, port string, err error) {
 		addrs = append(addrs, net.JoinHostPort(h, p))
 	}
 	return addrs, port, nil
+}
+
+// listenOne opens one HTTPS listener; its host must be a certificate name, which also
+// refuses ":8443" (every interface).
+func listenOne(ctx context.Context, lc net.ListenConfig, addr string, hosts []string) (net.Listener, error) {
+	if h, _, _ := net.SplitHostPort(addr); !slices.Contains(hosts, h) {
+		return nil, fmt.Errorf("-listen %s: %s is not in the TLS certificate; run `soloist-hub cert init -host %s`", addr, h, h)
+	}
+	ln, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("-listen %s: %w", addr, err)
+	}
+	return ln, nil
 }
 
 // freebind lets the hub listen on an IPv4 LAN address that isn't up yet (started before

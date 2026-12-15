@@ -29,16 +29,16 @@ func (s *syncBuf) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b
 
 // runServe starts serve (Soloist unreachable) and waits until it is serving. stop cancels it
 // and fails the test unless it exits cleanly.
-func runServe(t *testing.T, dir string, listen string) (stop func()) {
+func runServe(t *testing.T, dir string, listen string) (logs *syncBuf, stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	var logs syncBuf
+	logs = &syncBuf{}
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, []string{
 			"-ws", "127.0.0.1:1", "-db", filepath.Join(dir, "hub.db"),
 			"-tls-dir", filepath.Join(dir, "tls"), "-listen", listen,
-		}, &logs)
+		}, logs)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logs.String(), "soloist-hub serving"); time.Sleep(20 * time.Millisecond) {
 		select {
@@ -50,7 +50,7 @@ func runServe(t *testing.T, dir string, listen string) (stop func()) {
 			t.Fatalf("serve did not start:\n%s", logs.String())
 		}
 	}
-	return func() {
+	return logs, func() {
 		cancel()
 		select {
 		case err := <-done:
@@ -66,15 +66,15 @@ func runServe(t *testing.T, dir string, listen string) (stop func()) {
 // serve must start without `cert init` (it makes a loopback certificate) and exit cleanly.
 func TestServeCreatesCertAndStops(t *testing.T) {
 	dir := t.TempDir()
-	stop := runServe(t, dir, "127.0.0.1:0")
+	_, stop := runServe(t, dir, "127.0.0.1:0")
 	if _, err := os.Stat(filepath.Join(dir, "tls", "ca.pem")); err != nil {
 		t.Fatalf("no certificate created: %v", err)
 	}
 	stop()
 }
 
-// A LAN address that isn't up (Wi-Fi not connected yet, another network) must not stop the
-// hub: loopback keeps serving.
+// A LAN address that isn't up (Wi-Fi not connected yet, another network) or isn't in the
+// certificate must not stop the hub: loopback keeps serving.
 func TestServeLoopbackPlusAbsentLANAddress(t *testing.T) {
 	dir := t.TempDir()
 	const lan = "10.255.255.1" // private, not on any test machine
@@ -88,14 +88,18 @@ func TestServeLoopbackPlusAbsentLANAddress(t *testing.T) {
 	_, port, _ := net.SplitHostPort(l.Addr().String())
 	_ = l.Close()
 
+	// Bad syntax, or a first (required) address that isn't in the certificate.
 	for _, bad := range []string{"127.0.0.1:" + port + ",10.255.255.1:1", ":" + port, "192.168.77.77:" + port, "nope"} {
 		if err := serve(context.Background(), []string{"-ws", "127.0.0.1:1", "-db", filepath.Join(dir, "hub.db"), "-tls-dir", filepath.Join(dir, "tls"), "-listen", bad}, &bytes.Buffer{}); err == nil {
 			t.Errorf("-listen %q accepted", bad)
 		}
 	}
 
-	stop := runServe(t, dir, "127.0.0.1:"+port+","+lan+":"+port)
+	logs, stop := runServe(t, dir, "127.0.0.1:"+port+","+lan+":"+port+",192.168.77.77:"+port+",:"+port)
 	defer stop()
+	if n := strings.Count(logs.String(), "skipping listen address"); n != 2 {
+		t.Fatalf("%d addresses skipped, want 2 (not in the certificate):\n%s", n, logs.String())
+	}
 	pool := x509.NewCertPool()
 	ca, _ := os.ReadFile(filepath.Join(dir, "tls", "ca.pem"))
 	pool.AppendCertsFromPEM(ca)
