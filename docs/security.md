@@ -74,6 +74,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 | `control` commands per identity | 30 / min, burst 5 (admin writes use the same class; admin reads use the read class) |
 | `set_volume` | 60 / min (sliders), burst 10, raise by at most 20 per call unless `admin` |
 | `search` / `intent` (M5) | 20 / min |
+| `GET /oauth/callback` per IP | the auth-attempt class: 5 / min, burst 5 |
 | Reads (`state`, `queue`, `history`, `stats`, `status`, SSE connect) per identity | 120 / min, burst 20 |
 | `health` per IP | 60 / min |
 | SSE connections per identity | 4 |
@@ -138,6 +139,7 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 
 ## 7. Secrets handling
 - Soloist API key: stored by `soloist setup-api-key` at `~/.local/share/soloist/credentials/api_key` (Soloist writes it `0644`; `chmod 600` it — the `0700` data dir is what keeps other users out). Never as `-k` (visible in `ps`/`systemctl status`), never in shell history, never in git (`.env` is gitignored), never in logs/issue reports.
+- Spotify sign-in callback: the one public route that changes state. It is a cross-site navigation from Spotify, so the `SameSite=Strict` session cookie isn't sent; the credential is the 128-bit `state` that an admin's `POST /admin/spotify/login` created (in memory, single use, 10 min, compared in constant time), and the route answers only to loopback clients. The code alone is useless without the PKCE verifier, which never leaves the hub's memory. Code and state are not audited or logged (the audit entry is the route pattern, target `spotify`).
 - Web API (M5): client secret not needed (PKCE), never viewed or stored. Client ID in the gitignored `.env` (developer copy) and a unit drop-in (service), not in the repo. Refresh token AES-GCM-encrypted in `kv` with a key from a user-scoped systemd credential (`LoadCredentialEncrypted=`, sealed with the host key: no usable TPM here), so a copy of the data directory alone can't decrypt it; see `architecture.md` §3.7.
 - Hub signing/CA keys: `~/.local/share/soloist-hub/tls/` `0700`/`0600`.
 - `gitleaks` runs pre-commit and in CI.

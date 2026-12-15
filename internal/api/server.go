@@ -29,6 +29,7 @@ import (
 	"soloist-hub/internal/state"
 	"soloist-hub/internal/store"
 	"soloist-hub/internal/upstream"
+	"soloist-hub/internal/webapi"
 )
 
 const (
@@ -60,6 +61,7 @@ type Config struct {
 	Upstream  func() upstream.Stats // Soloist client counters
 	HashesLog string                // soloist-hashes.log, for the Soloist build and expiry
 	CertEnd   time.Time             // the server certificate's NotAfter
+	Spotify   *webapi.Client        // nil: no Spotify app set up (docs/architecture.md §3.7)
 }
 
 // Server serves the API. Create it with New.
@@ -248,6 +250,11 @@ var routes = []route{
 	{"GET /api/v1/admin/audit", auth.Admin, readLimit, (*Server).auditLog},
 	{"POST /api/v1/admin/pairing-codes", auth.Admin, controlLimit, (*Server).createPairingCode},
 	{"GET /api/v1/admin/sessions", auth.Admin, readLimit, (*Server).listSessions},
+	{"POST /api/v1/admin/spotify/login", auth.Admin, controlLimit, (*Server).spotifyLogin},
+	{"DELETE /api/v1/admin/spotify", auth.Admin, controlLimit, (*Server).spotifyDisconnect},
+	// Spotify sends the browser back here. A cross-site navigation carries no SameSite=Strict
+	// cookie, so the credential is the single-use state from spotify/login; loopback only.
+	{"GET /oauth/callback", public, func(s *Server) *ratelimit.Limiter { return s.login }, (*Server).spotifyCallback},
 }
 
 func readLimit(s *Server) *ratelimit.Limiter    { return s.read }

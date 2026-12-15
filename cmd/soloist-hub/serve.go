@@ -26,6 +26,7 @@ import (
 	"soloist-hub/internal/state"
 	"soloist-hub/internal/store"
 	"soloist-hub/internal/upstream"
+	"soloist-hub/internal/webapi"
 	"soloist-hub/web"
 )
 
@@ -93,7 +94,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	go prune(ctx, db, log)
 
 	cfg := api.Config{
-		Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files(),
+		Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files(), Spotify: spotify(db, port, log),
 		Version: version(), Upstream: up.Stats, CertEnd: cert.Leaf.NotAfter,
 		HashesLog: filepath.Join(filepath.Dir(*dbPath), "soloist-hashes.log"), // AGENTS.md: logged at install
 	}
@@ -230,4 +231,31 @@ func prune(ctx context.Context, db *store.Store, log *slog.Logger) {
 		case <-t.C:
 		}
 	}
+}
+
+// spotify sets up the Web API client when the unit provides an app client ID
+// (SPOTIFY_APP_CLIENT_ID) and the refresh-token key as the systemd credential webapi-key
+// (docs/architecture.md §3.7). Without them, or if they are wrong, Spotify stays off and
+// the rest of the hub runs.
+func spotify(db *store.Store, port string, log *slog.Logger) *webapi.Client {
+	id, creds := os.Getenv("SPOTIFY_APP_CLIENT_ID"), os.Getenv("CREDENTIALS_DIRECTORY")
+	if id == "" {
+		return nil
+	}
+	if creds == "" {
+		log.Error("spotify off: SPOTIFY_APP_CLIENT_ID is set but there is no webapi-key credential (LoadCredentialEncrypted=)")
+		return nil
+	}
+	key, err := os.ReadFile(filepath.Join(creds, "webapi-key")) // #nosec G304 G703 -- set by systemd for this unit, not by a caller
+	if err != nil {
+		log.Error("spotify off: can't read the webapi-key credential", "err", err)
+		return nil
+	}
+	// Registered in the Spotify app; for loopback, Spotify accepts any port with this path.
+	c, err := webapi.New(id, "https://127.0.0.1:"+port+"/oauth/callback", key, db)
+	if err != nil {
+		log.Error("spotify off", "err", err)
+		return nil
+	}
+	return c
 }

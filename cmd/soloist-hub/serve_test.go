@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"soloist-hub/internal/auth"
+	"soloist-hub/internal/logx"
+	"soloist-hub/internal/store"
 )
 
 // syncBuf is a log buffer the test can read while serve writes to it.
@@ -111,5 +114,37 @@ func TestServeLoopbackPlusAbsentLANAddress(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("health over loopback: %d", resp.StatusCode)
+	}
+}
+
+func TestSpotifyNeedsClientIDAndKey(t *testing.T) {
+	db, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	creds := t.TempDir()
+	for _, c := range []struct {
+		name, id, creds string
+		key             []byte
+		on              bool
+	}{
+		{"no client ID", "", creds, make([]byte, 32), false},
+		{"no credential", "0123456789abcdef0123456789abcdef", "", nil, false},
+		{"short key", "0123456789abcdef0123456789abcdef", creds, make([]byte, 16), false},
+		{"both", "0123456789abcdef0123456789abcdef", creds, make([]byte, 32), true},
+	} {
+		t.Setenv("SPOTIFY_APP_CLIENT_ID", c.id)
+		t.Setenv("CREDENTIALS_DIRECTORY", c.creds)
+		if c.key != nil {
+			if err := os.WriteFile(filepath.Join(creds, "webapi-key"), c.key, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var logs bytes.Buffer
+		got := spotify(db, "8443", slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{ReplaceAttr: logx.ReplaceAttr})))
+		if (got != nil) != c.on {
+			t.Errorf("%s: spotify on = %v, want %v (log: %s)", c.name, got != nil, c.on, logs.String())
+		}
 	}
 }

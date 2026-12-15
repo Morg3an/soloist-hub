@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"soloist-hub/internal/state"
 	"soloist-hub/internal/store"
 	"soloist-hub/internal/upstream"
+	"soloist-hub/internal/webapi"
 )
 
 type fakeClock struct {
@@ -800,5 +802,75 @@ func TestAdminPairingCodesAndSessions(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.You.Admin != c.admin || st.Settings.PlayThresholdMs != 30_000 || !st.Cert.ExpiresAt.Equal(certEnd) {
 			t.Fatalf("status from %q: %s (%v), want admin %v", c.from, w.Body, err, c.admin)
 		}
+	}
+}
+
+func TestSpotifySignIn(t *testing.T) {
+	e := newEnv(t)
+	admin := e.token(auth.Admin)
+	// Spotify not set up: the admin endpoints say so, /status too.
+	expect(t, e.do(call{method: "POST", path: "/api/v1/admin/spotify/login", hdr: bearer(admin)}), http.StatusServiceUnavailable)
+
+	var forms []url.Values
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		forms = append(forms, r.PostForm)
+		_, _ = io.WriteString(w, `{"access_token":"at","refresh_token":"rt","expires_in":3600}`)
+	}))
+	t.Cleanup(fake.Close)
+	sp, err := webapi.New("0123456789abcdef0123456789abcdef", "https://127.0.0.1:8443/oauth/callback", make([]byte, 32), e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.TokenURL = fake.URL
+	e.s.cfg.Spotify = sp
+	connected := func() bool {
+		var st struct {
+			Spotify struct{ Configured, Connected bool }
+		}
+		w := e.do(call{method: "GET", path: "/api/v1/status", hdr: bearer(admin)})
+		if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || !st.Spotify.Configured {
+			t.Fatalf("status %s", w.Body)
+		}
+		return st.Spotify.Connected
+	}
+
+	w := e.do(call{method: "POST", path: "/api/v1/admin/spotify/login", hdr: bearer(admin)})
+	expect(t, w, http.StatusOK)
+	var login struct{ URL string }
+	_ = json.Unmarshal(w.Body.Bytes(), &login)
+	u, err := url.Parse(login.URL)
+	if err != nil || u.Host != "accounts.spotify.com" {
+		t.Fatalf("login url %q", login.URL)
+	}
+	state := u.Query().Get("state")
+	const code = "AQDsecretcode123"
+	cb := func(query, from string) *httptest.ResponseRecorder {
+		return e.do(call{method: "GET", path: "/oauth/callback?" + query, from: from})
+	}
+	expect(t, cb("state="+state+"&code="+code, lan), http.StatusForbidden) // loopback only
+	expect(t, cb("error=access_denied&state="+state, ""), http.StatusBadRequest)
+	expect(t, cb("state=wrong&code="+code, ""), http.StatusUnauthorized)
+	if connected() || len(forms) != 0 {
+		t.Fatal("connected before a valid callback")
+	}
+	w = cb("state="+state+"&code="+code, "")
+	expect(t, w, http.StatusSeeOther)
+	if w.Header().Get("Location") != "/#/settings" || !connected() || forms[0].Get("code") != code {
+		t.Fatalf("callback: %v, Location %q, forms %v", w.Code, w.Header().Get("Location"), forms)
+	}
+	expect(t, cb("state="+state+"&code="+code, ""), http.StatusUnauthorized) // state is single-use
+
+	log, _ := e.db.AuditLog(context.Background(), 100, false)
+	for _, a := range log {
+		if b, _ := json.Marshal(a); strings.Contains(string(b), code) || strings.Contains(string(b), state) {
+			t.Fatalf("code or state in the audit log: %s", b)
+		}
+	}
+
+	expect(t, e.do(call{method: "DELETE", path: "/api/v1/admin/spotify", hdr: bearer(admin), from: lan}), http.StatusForbidden)
+	expect(t, e.do(call{method: "DELETE", path: "/api/v1/admin/spotify", hdr: bearer(admin)}), http.StatusNoContent)
+	if connected() {
+		t.Fatal("still connected after disconnect")
 	}
 }

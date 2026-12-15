@@ -120,7 +120,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/health` | none | liveness only (no details) |
-| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown); `you` (the caller's name, scopes and whether admin counts here, i.e. on loopback); `settings` (fixed rules shown read-only: volume step, play threshold, sign-in and audit retention, pairing code lifetime); `cert.expires_at` (the HTTPS certificate's end date) |
+| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown); `you` (the caller's name, scopes and whether admin counts here, i.e. on loopback); `settings` (fixed rules shown read-only: volume step, play threshold, sign-in and audit retention, pairing code lifetime); `cert.expires_at` (the HTTPS certificate's end date); `spotify` (`configured`: client ID and key present; `connected`: an account is signed in) |
 | GET | `/api/v1/state` | `read` | current snapshot |
 | GET | `/api/v1/queue?limit=` | `read` | queue (≤ 80) |
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |
@@ -137,6 +137,10 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | GET | `/api/v1/admin/audit?limit=&changes=1` | `admin` | newest audit entries; `changes=1` leaves out successful reads (`GET` with a 2xx result), which are most of the log |
 | POST | `/api/v1/admin/pairing-codes` | `admin` | `{"scopes"}` → a single-use code (5 min) and `urls`: the hub's non-loopback addresses with the code after `#/pair/`, for a QR code. The code is never audited, only its scopes |
 | GET | `/api/v1/admin/sessions` | `admin` | signed-in browsers that still work (name, browser, IP, last seen, `current`), by the same rule as sign-in |
+
+| POST | `/api/v1/admin/spotify/login` | `admin` | starts a Spotify sign-in: `{"url"}` of Spotify's consent page (PKCE challenge and a single-use `state`, 10 min) |
+| DELETE | `/api/v1/admin/spotify` | `admin` | forgets the Spotify account (deletes the encrypted refresh token) |
+| GET | `/oauth/callback?code=&state=` | public, loopback only, `state` | Spotify sends the browser here; the code is traded for tokens and the browser goes to `/#/settings`. Code and state are never logged or audited |
 
 Admin reads use the `read` rate class (an Access page load is three of them); admin writes use `control`.
 | GET | `/`, `/assets/*`, other built files | — | the embedded dashboard (`web/dist`): public, Host-checked, `public` rate limit, **not audited**; `/assets/*` cached immutable, everything else `no-store`; no directory listings |
@@ -163,6 +167,8 @@ Why **SSE** for the dashboard instead of WebSocket: one-way fits the event strea
 - Spotify app on the **Personal** tier (formerly development mode): the owner plus up to 5 allowlisted users, and the owner needs Premium. The hub signs in as the one account Soloist plays on.
 - Client ID: not a secret, but kept out of the repo. Developer copy in the gitignored `.env` at the repo root (`SPOTIFY_APP_CLIENT_ID`); the service, which can't see the repo (`ProtectHome=tmpfs`), gets it from a drop-in like the LAN one.
 - Refresh token encrypted at rest with AES-GCM in `kv`. Key: a user-scoped **systemd credential** (decided 2026-12-15), `systemd-creds encrypt --user`, handed to the hub with `LoadCredentialEncrypted=` and read from `$CREDENTIALS_DIRECTORY`. This machine has no usable TPM, so the credential is sealed with systemd's root-only host key: a copy of the hub's data directory (backup, old disk) can't decrypt the token. A program running as the user can still ask systemd to decrypt it, as it could read a key file. Reinstalling the OS loses the host key; then sign in to Spotify again.
+- Sign-in: an admin on loopback clicks Connect (Settings) → `POST /admin/spotify/login` makes a verifier and state, kept in memory only (one sign-in at a time, 10 min) → Spotify's consent page → `GET /oauth/callback` checks state (constant time, single use), POSTs the code with the verifier to the token endpoint, stores the refresh token sealed (AES-256-GCM, random nonce, kv key as additional data) and keeps the access token in memory. Refreshes are serialised (Spotify may rotate the refresh token; a rotated one replaces the old). `invalid_grant` on refresh (access removed in the Spotify account) deletes the stored token: Settings shows Connect again.
+- Without `SPOTIFY_APP_CLIENT_ID` and the `webapi-key` credential, or with bad ones (logged), Spotify is off and the rest of the hub runs.
 - Uses: search (tracks, albums, playlists, episodes), richer metadata, playlist reads. Result URIs feed `play` / `add_to_queue` on Soloist.
 - Respect `Retry-After`; cache search results briefly (60 s).
 

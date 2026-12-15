@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"soloist-hub/internal/health"
 	"soloist-hub/internal/logger"
 	"soloist-hub/internal/store"
+	"soloist-hub/internal/webapi"
 )
 
 func (s *Server) health(q *req) {
@@ -44,6 +47,16 @@ func (s *Server) status(q *req) {
 	if s.cfg.Upstream != nil {
 		out["upstream"] = s.cfg.Upstream()
 	}
+	sp := map[string]any{"configured": s.cfg.Spotify != nil, "connected": false}
+	if s.cfg.Spotify != nil {
+		ok, err := s.cfg.Spotify.Connected(q.r.Context())
+		if err != nil {
+			s.internal(q, err)
+			return
+		}
+		sp["connected"] = ok
+	}
+	out["spotify"] = sp
 	if !s.cfg.CertEnd.IsZero() { // browsers refuse the hub after this; renew with `cert init`
 		out["cert"] = map[string]any{"expires_at": s.cfg.CertEnd}
 	}
@@ -427,4 +440,68 @@ func (s *Server) listSessions(q *req) {
 		out = append(out, session{o.ID, o.TokenID, o.Name, o.UA, o.IP, o.CreatedAt, o.LastSeenAt, o.ExpiresAt, q.id.kind == "session" && o.ID == q.id.sessionID})
 	}
 	q.json(http.StatusOK, out)
+}
+
+// spotifyLogin starts signing in a Spotify account and returns the Spotify page to open.
+func (s *Server) spotifyLogin(q *req) {
+	if s.cfg.Spotify == nil {
+		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
+		return
+	}
+	q.target = "spotify"
+	q.json(http.StatusOK, map[string]string{"url": s.cfg.Spotify.Begin(q.now)})
+}
+
+func (s *Server) spotifyDisconnect(q *req) {
+	if s.cfg.Spotify == nil {
+		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
+		return
+	}
+	q.target = "spotify"
+	if err := s.cfg.Spotify.Disconnect(q.r.Context()); err != nil {
+		s.internal(q, err)
+		return
+	}
+	q.status = http.StatusNoContent
+	q.w.WriteHeader(http.StatusNoContent)
+}
+
+var oauthError = regexp.MustCompile(`^[a-z_]{1,40}$`)
+
+// spotifyCallback finishes the sign-in. The code and state are secrets: they never go into
+// the audit log, the logs or the response. Answers are plain text for the person's browser.
+func (s *Server) spotifyCallback(q *req) {
+	q.target = "spotify"
+	text := func(status int, msg string) {
+		q.status = status
+		q.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		q.w.WriteHeader(status)
+		_, _ = io.WriteString(q.w, msg+"\n")
+	}
+	if !net.ParseIP(q.ip).IsLoopback() {
+		text(http.StatusForbidden, "Spotify sign-in only works on the hub's own computer.")
+		return
+	}
+	if s.cfg.Spotify == nil {
+		text(http.StatusNotFound, "Spotify is not set up on this hub.")
+		return
+	}
+	v := q.r.URL.Query()
+	if e := v.Get("error"); e != "" { // e.g. access_denied: the person clicked Cancel
+		if !oauthError.MatchString(e) {
+			e = "unknown_error"
+		}
+		text(http.StatusBadRequest, "Spotify sign-in didn't finish ("+e+"). Start again from Settings.")
+		return
+	}
+	switch err := s.cfg.Spotify.Finish(q.r.Context(), v.Get("state"), v.Get("code"), q.now); {
+	case errors.Is(err, webapi.ErrBadState):
+		text(http.StatusUnauthorized, "This sign-in link is unknown, used or expired. Start again from Settings.")
+	case err != nil:
+		s.log.Error("spotify sign-in failed", "err", err, "request_id", q.rid)
+		text(http.StatusBadGateway, "Spotify refused the sign-in. Start again from Settings.")
+	default:
+		q.status = http.StatusSeeOther
+		http.Redirect(q.w, q.r, "/#/settings", http.StatusSeeOther)
+	}
 }
