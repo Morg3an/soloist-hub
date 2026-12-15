@@ -101,11 +101,19 @@ printf '[Service]\nExecStart=\nExecStart=%%h/.local/bin/soloist-hub serve -ws 12
 systemctl --user daemon-reload && systemctl --user restart soloist-hub
 ```
 
-Keep `127.0.0.1:8443` in the list: admin calls only count from loopback. A LAN address that
-isn't up yet (Wi-Fi still connecting, another network) doesn't stop the hub; it starts
-answering there when the address comes back. Reserve the IP for this machine in your router.
-Fedora Workstation's default firewall zone already allows ports 1025-65535; elsewhere open
-8443 in a trusted zone only.
+Keep `127.0.0.1:8443` first in the list: it is the one address the hub can't start without, and
+admin calls only count from loopback. A later address that isn't up yet (Wi-Fi still
+connecting, another network) starts answering when it comes back; one that isn't in the
+certificate is skipped with an error in the log. Reserve the IP for this machine in your router.
+
+Firewall: Fedora Workstation's default zone allows ports 1025-65535 on *every* network. Pin your
+home Wi-Fi to that zone and make all other networks strict, so the hub (and Soloist's Connect
+port) are only reachable at home:
+
+```bash
+nmcli con mod "<home Wi-Fi connection>" connection.zone FedoraWorkstation
+sudo firewall-cmd --set-default-zone=public
+```
 
 Install `~/.local/share/soloist-hub/tls/ca.pem` as a trusted CA on the phone (never
 `ca-key.pem`). The CA can only vouch for private IPs and `.local`/`.lan`/`.home.arpa`/`.internal`

@@ -90,10 +90,12 @@ An identity is a token; sessions opened with a token share its buckets. Limits a
 Default: **loopback only**. LAN/VPN access below is opt-in. To use from a phone:
 
 1. Preferred: reach the host over **Tailscale/WireGuard**; bind the hub to the VPN interface.
-2. LAN: `soloist-hub cert init -host <LAN IP>` and `serve -listen 127.0.0.1:8443,<LAN IP>:8443` (a drop-in, so the IP stays out of the repo). Every listen address must be in the certificate, so `0.0.0.0`/`:8443` (all interfaces) is refused. IPv4 addresses are bound with `IP_FREEBIND`: if the address isn't up (boot before Wi-Fi, lost lease, another network), the hub still starts and the listener works once the address returns, instead of the hub crash-looping and the logger stopping with it. Open the port only in firewalld's `home`/`trusted` zone (Fedora Workstation's default zone already allows 1025-65535):
+2. LAN: `soloist-hub cert init -host <LAN IP>` and `serve -listen 127.0.0.1:8443,<LAN IP>:8443` (a drop-in, so the IP stays out of the repo). The first address (loopback) is required; any other that isn't in the certificate, or can't be opened, is skipped with an error in the log instead of stopping the hub. `0.0.0.0`/`:8443` (all interfaces) is never a certificate name, so it is never served. IPv4 addresses are bound with `IP_FREEBIND`: if the address isn't up (boot before Wi-Fi, lost lease, another network), the hub still starts and the listener works once the address returns, instead of the hub crash-looping and the logger stopping with it. Firewall: Fedora Workstation's default zone allows 1025-65535 on every network, so on a café Wi-Fi that hands out the same address the hub would be reachable too. Pin the home connection to that zone and make everything else `public` (ssh, mdns, dhcpv6-client only):
    ```bash
-   sudo firewall-cmd --zone=home --add-port=8443/tcp --permanent && sudo firewall-cmd --reload
+   nmcli con mod "<home Wi-Fi connection>" connection.zone FedoraWorkstation
+   sudo firewall-cmd --set-default-zone=public
    ```
+   (On a non-Fedora-Workstation setup: open 8443 only in the zone of the home connection.)
 3. Never port-forward to the internet. Never bind Soloist's WS to anything but `127.0.0.1`.
 
 Soloist's own Spotify Connect mDNS port is random per start (upstream issue #4); allow `mdns` in the zone you trust, nothing else.
@@ -118,7 +120,7 @@ Both units run with (see the files for the exact lines):
 - **Kernel and system:** `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `ProtectProc=invisible`, `PrivateUsers`, `CapabilityBoundingSet=` (empty), `NoNewPrivileges`, `RestrictSUIDSGID`, `RestrictNamespaces`, `KeyringMode=private`, `LockPersonality`.
 - **Syscalls and sockets:** `SystemCallFilter=@system-service` (EPERM, not kill), `SystemCallArchitectures=native`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (+ `AF_NETLINK` for Soloist's zeroconf interface list).
 - **Soloist only:** `RestartPreventExitStatus=1 10` (10 expired build, 1 bad args/locked: stop, don't loop); no `-k`, the key is stored via `setup-api-key`. Not set, so audio keeps working: `RestrictRealtime` (audio threads may use realtime priority), `ProcSubset=pid` (audio libraries read `/proc/cpuinfo`), `MemoryDenyWriteExecute` (closed binary, untested).
-- **Hub only:** also `RestrictRealtime`, `ProcSubset=pid`, `MemoryDenyWriteExecute=yes` (a static Go binary needs no W+X memory) and `SystemCallFilter=~@privileged @resources`.
+- **Hub only:** `InaccessiblePaths=` on `tls/ca-key.pem` (serve never needs the CA key, so a compromised hub can't mint certificates a phone trusts; `cert init` runs outside the unit), plus `RestrictRealtime`, `ProcSubset=pid`, `MemoryDenyWriteExecute=yes` (a static Go binary needs no W+X memory) and `SystemCallFilter=~@privileged @resources`.
 
 `systemd-analyze --user security` (lower is better): soloist 1.5, soloist-hub 1.1 (both were ~8 before 2026-12-15). Re-check after editing a unit; a release must not score worse.
 
