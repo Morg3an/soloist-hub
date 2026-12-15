@@ -73,11 +73,16 @@ func (s *Server) events(q *req) {
 		if err != nil {
 			return false
 		}
-		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_ = rc.SetWriteDeadline(time.Now().Add(s.sseWrite))
 		if _, err := fmt.Fprintf(q.w, "event: %s\ndata: %s\n\n", name, data); err != nil {
 			return false
 		}
-		return rc.Flush() == nil
+		if rc.Flush() != nil {
+			return false
+		}
+		// Clear it: over HTTP/2 a passed deadline resets the stream even while it is idle.
+		_ = rc.SetWriteDeadline(time.Time{})
+		return true
 	}
 	if !send("snapshot", s.state.Snapshot()) {
 		return

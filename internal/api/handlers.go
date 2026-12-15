@@ -26,6 +26,7 @@ func (s *Server) status(q *req) {
 		"logged_in":          snap.LoggedIn,
 		"events_dropped":     s.bus.Dropped(),
 		"events_blocked":     s.bus.Blocked(), // times the logger made upstream wait
+		"max_volume":         s.cfg.MaxVolume,
 	})
 }
 

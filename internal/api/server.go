@@ -67,7 +67,7 @@ type Server struct {
 	clock   clock.Clock
 	log     *slog.Logger
 
-	confirmTimeout, keepalive time.Duration
+	confirmTimeout, keepalive, sseWrite time.Duration
 
 	lockout               *ratelimit.Lockout // failed credentials per IP
 	login, public, audit  *ratelimit.Limiter // per IP
@@ -83,6 +83,7 @@ func New(cfg Config, db *store.Store, st *state.State, b *bus.Bus[upstream.Event
 		cfg: cfg, db: db, state: st, bus: b, up: up, clock: c, log: log,
 		confirmTimeout: 2 * time.Second,
 		keepalive:      25 * time.Second,
+		sseWrite:       10 * time.Second,
 		lockout:        ratelimit.NewLockout(c, 5, 5),
 		login:          ratelimit.New(c, 5, 5),
 		public:         ratelimit.New(c, 60, 10),

@@ -120,7 +120,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/health` | none | liveness only (no details) |
-| GET | `/api/v1/status` | `read` | hub + upstream + Soloist build expiry |
+| GET | `/api/v1/status` | `read` | hub + upstream + Soloist build expiry; `max_volume` (the ceiling) |
 | GET | `/api/v1/state` | `read` | current snapshot |
 | GET | `/api/v1/queue?limit=` | `read` | queue (≤ 80) |
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |

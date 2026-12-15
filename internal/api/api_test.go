@@ -409,6 +409,10 @@ func TestCommands(t *testing.T) {
 	e := newEnv(t)
 	e.pace = true
 	control := e.token(auth.Control)
+	// The dashboard reads the ceiling from /status to cap its volume slider.
+	if w := e.do(call{method: "GET", path: "/api/v1/status", hdr: bearer(e.token(auth.Read))}); !strings.Contains(w.Body.String(), `"max_volume":80`) {
+		t.Fatalf("status without max_volume: %s", w.Body)
+	}
 	ctlVol := e.token(auth.Control, auth.Volume)
 	admin := e.token(auth.Admin)
 	track := "spotify:track:6rqhFgbbKwnb9MLmUQDhG6"
@@ -539,6 +543,47 @@ func TestBodyLimits(t *testing.T) {
 	c.hdr["Content-Type"] = "text/plain"
 	expect(t, e.do(c), http.StatusUnsupportedMediaType)
 	expect(t, e.do(call{method: "GET", path: "/api/v1/queue?limit=81", hdr: bearer(e.token(auth.Read))}), http.StatusBadRequest)
+}
+
+// Browsers use HTTP/2, where a write deadline left set resets an idle stream.
+func TestSSEStaysOpenOverHTTP2(t *testing.T) {
+	e := newEnv(t)
+	e.s.sseWrite = 100 * time.Millisecond
+	srv := httptest.NewUnstartedServer(e.h)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	r, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
+	r.Host = host
+	r.Header.Set("Authorization", "Bearer "+e.token(auth.Read))
+	resp, err := srv.Client().Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("got %s, want HTTP/2", resp.Proto)
+	}
+	br := bufio.NewReader(resp.Body)
+	read := func() string {
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				return "error: " + err.Error()
+			}
+			if name, ok := strings.CutPrefix(line, "event: "); ok {
+				return strings.TrimSpace(name)
+			}
+		}
+	}
+	if ev := read(); ev != "snapshot" {
+		t.Fatalf("first event %q", ev)
+	}
+	time.Sleep(4 * e.s.sseWrite) // idle past the write deadline
+	e.bus.Publish(upstream.TrackChanged{})
+	if ev := read(); ev != "track_changed" {
+		t.Fatalf("stream died while idle: %s", ev)
+	}
 }
 
 func TestSSE(t *testing.T) {
