@@ -78,21 +78,31 @@ func (s *Server) command(q *req) {
 		q.fail(http.StatusBadRequest, "command not allowed")
 		return
 	}
+	q.args = map[string]any{}
+	if by, ok := s.exec(q, body.Command, spec, body.Args); ok {
+		q.json(http.StatusAccepted, map[string]any{"dispatched": true, "confirmed": by != "", "confirmed_by": by})
+	}
+}
+
+// exec runs one allowlisted command for q's caller, as /commands and /intent both do: rate
+// limit, scope, safety rails, send, then wait for the confirming event (by, "" if none came).
+// When ok is false it has written the error response.
+func (s *Server) exec(q *req, name string, spec commandSpec, a commandArgs) (by string, ok bool) {
 	lim := s.control
-	if body.Command == "set_volume" {
+	if name == "set_volume" {
 		lim = s.volume
 	}
 	if q.rateLimited(lim, q.id.key) {
-		return
+		return "", false
 	}
 	if !q.id.can(spec.scope) {
 		q.fail(http.StatusForbidden, "token lacks scope "+spec.scope+adminHint(q, spec.scope))
-		return
+		return "", false
 	}
-	cmd, status, msg := s.buildCommand(q, body.Command, spec, body.Args)
+	cmd, status, msg := s.buildCommand(q, name, spec, a)
 	if status != 0 {
 		q.fail(status, msg)
-		return
+		return "", false
 	}
 
 	sub := s.bus.Subscribe(64, bus.Drop) // before sending, so the confirming event can't slip by
@@ -115,20 +125,19 @@ func (s *Server) command(q *req) {
 			s.log.Error("send command", "err", err, "request_id", q.rid)
 			q.fail(http.StatusBadGateway, "sending the command failed")
 		}
-		return
+		return "", false
 	}
 	// command_result only means Soloist dispatched the command: wait briefly for the state
 	// event that shows it took effect. shortcut: any event of the expected type counts, even
 	// one caused by something else at the same moment; fine for a single household.
-	by := s.awaitConfirm(q.r.Context(), sub, spec.confirm)
+	by = s.awaitConfirm(q.r.Context(), sub, spec.confirm)
 	q.args["confirmed_by"] = by
-	q.json(http.StatusAccepted, map[string]any{"dispatched": true, "confirmed": by != "", "confirmed_by": by})
+	return by, true
 }
 
-// buildCommand validates the arguments and safety rails; status 0 means ok. It also fills
+// buildCommand validates the arguments and safety rails; status 0 means ok. It also adds to
 // q.args for the audit log (arguments are URIs and numbers, never secrets).
 func (s *Server) buildCommand(q *req, name string, spec commandSpec, a commandArgs) (upstream.Command, int, string) {
-	q.args = map[string]any{}
 	for _, got := range a.set() {
 		if got != spec.arg {
 			return upstream.Command{}, http.StatusBadRequest, name + " does not take " + got

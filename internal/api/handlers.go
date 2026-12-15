@@ -511,15 +511,31 @@ func (s *Server) spotifyCallback(q *req) {
 // search looks q up in the Spotify catalogue with the connected account (docs/architecture.md
 // §3.7). The text is audited: it isn't a secret, and it says what a key was used for.
 func (s *Server) search(q *req) {
-	text := strings.TrimSpace(q.r.URL.Query().Get("q"))
-	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 250 || strings.ContainsFunc(text, unicode.IsControl) {
-		q.fail(http.StatusBadRequest, "q: 1 to 250 characters of text")
+	text, ok := userText(q, q.r.URL.Query().Get("q"), "q")
+	if !ok {
 		return
 	}
 	q.target, q.args = "spotify", map[string]any{"q": text}
+	if r, ok := s.spotifySearch(q, text); ok {
+		q.json(http.StatusOK, r)
+	}
+}
+
+// userText trims s and checks it is 1–250 characters of text (Spotify's query limit).
+func userText(q *req, s, field string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > 250 || strings.ContainsFunc(s, unicode.IsControl) {
+		q.fail(http.StatusBadRequest, field+": 1 to 250 characters of text")
+		return "", false
+	}
+	return s, true
+}
+
+// spotifySearch runs a search; when ok is false it has written the error response.
+func (s *Server) spotifySearch(q *req, text string) (webapi.Results, bool) {
 	if s.cfg.Spotify == nil {
 		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
-		return
+		return webapi.Results{}, false
 	}
 	r, err := s.cfg.Spotify.Search(q.r.Context(), text, q.now)
 	var slow *webapi.SlowDown
@@ -533,6 +549,7 @@ func (s *Server) search(q *req) {
 		s.log.Error("spotify search failed", "err", err, "request_id", q.rid)
 		q.fail(http.StatusBadGateway, "spotify search failed")
 	default:
-		q.json(http.StatusOK, r)
+		return r, true
 	}
+	return webapi.Results{}, false
 }
