@@ -16,7 +16,7 @@ it, and everything else talks to soloist-hub.
 | M2 Listening logger | done | Local listening history in SQLite: `history`, `stats`, `data export/purge` |
 | M3 Gateway | done | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
 | M4 Dashboard | slices 1–7 done; exit check pending | Embedded web dashboard (desktop, phone-width ready) |
-| M5 Search & text control | planned | "play <album>", "queue <track>" via the Spotify Web API |
+| M5 Search & text control | in progress: Spotify sign-in | "play <album>", "queue <track>" via the Spotify Web API |
 | M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
 
 Details: [`docs/milestones.md`](docs/milestones.md).
@@ -119,6 +119,25 @@ Install `~/.local/share/soloist-hub/tls/ca.pem` as a trusted CA on the phone (ne
 `ca-key.pem`). The CA can only vouch for private IPs and `.local`/`.lan`/`.home.arpa`/`.internal`
 names, so trusting it doesn't let anyone fake other sites. Never port-forward the hub to the
 internet ([`docs/security.md` §5](docs/security.md)).
+
+### 4. Spotify account for search (optional)
+
+Search and text commands use the Spotify Web API with your account. Create a Spotify app at
+<https://developer.spotify.com/dashboard> with the redirect URI
+`https://127.0.0.1:8443/oauth/callback` and put its Client ID in `.env` at the repo root
+(`SPOTIFY_APP_CLIENT_ID=…`, gitignored). No client secret is used. Then make the hub a key for
+the refresh token, sealed by systemd, and hand both to the service in a drop-in:
+
+```bash
+install -d -m 700 ~/.config/soloist-hub
+head -c 32 /dev/urandom | systemd-creds encrypt --user --name=webapi-key - ~/.config/soloist-hub/webapi-key.cred
+printf '[Service]\nEnvironment=%s\nLoadCredentialEncrypted=webapi-key:%%h/.config/soloist-hub/webapi-key.cred\n' \
+  "$(grep '^SPOTIFY_APP_CLIENT_ID=' .env)" > ~/.config/systemd/user/soloist-hub.service.d/spotify.conf
+systemctl --user daemon-reload && systemctl --user restart soloist-hub
+```
+
+On this computer, open Settings in the dashboard and click **Connect Spotify**. To undo:
+**Disconnect** there, and remove the app under "Manage apps" in your Spotify account.
 
 ## Usage
 

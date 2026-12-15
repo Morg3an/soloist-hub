@@ -1,5 +1,8 @@
 # Changelog
 
+## M5 — Web API search + text control (in progress)
+- Spotify sign-in (`internal/webapi`): PKCE with the standard library, no client secret; the refresh token AES-GCM-sealed in `kv` with a key from a user-scoped systemd credential; access tokens refreshed and rotated in memory. Settings → Spotify account → Connect/Disconnect (admin, on the hub's computer). API: `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback`, `/status` `spotify`. Setup: README step 4.
+
 ## M4 — Dashboard (slices done; exit check pending)
 - `web/`: Svelte 5 + Vite + TypeScript, Bun with a 7-day release cool-down and no install scripts. Pairing screen (code or `shub_` token) and Stage: cover, title, artists, live progress, play/pause/previous/next, Soloist up/down and wake-up banners, spotlight that dims on pause.
 - Live data: one `EventSource` on `/api/v1/events`; on events the dashboard re-reads `/api/v1/state` (≤ 2/s).
