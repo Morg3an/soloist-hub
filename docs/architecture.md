@@ -129,7 +129,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists with `uri` and `cover` (tracks); `days` are calendar days in the hub's time zone, today included, like `stats/overview` |
 | GET | `/api/v1/stats/overview?days=` (1–366) | `read` | listened ms, counted plays, skips, plays by source, minutes per day and a weekday × hour heatmap, in the hub's time zone |
 | GET | `/api/v1/search?q=` | `search` | Spotify catalogue search with the connected account: `{tracks, albums, playlists, episodes}`, up to 5 each, each `{uri, name, artists?, album?, owner?, explicit?, duration_ms?, image?}`. 400 bad `q` (1–250 characters, no control characters); 503 Spotify not set up, not connected, or rate-limiting the hub (with `Retry-After`); 502 other Spotify errors. `q` is audited |
-| POST | `/api/v1/intent` | `control` | `{ "text": "play lofi beats" }` |
+| POST | `/api/v1/intent` | the scopes of what the text does (§3.8) | `{ "text": "play lofi beats" }` → 202 `{reply, confirmed, item?, alternatives?}` (`item`/`alternatives`: search items, for play/queue). 400 not understood (the message lists the commands); 404 nothing found; 403/422/503 as `/commands` and `/search`. Search/intent rate class, and each command it sends also counts against control/volume. `text` is audited |
 | POST | `/api/v1/session` | — | `{"token"}` or `{"code", "name"?}` → session cookie + `csrf_token` |
 | DELETE | `/api/v1/session` | any | log out |
 | GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until M6) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
@@ -173,9 +173,11 @@ Why **SSE** for the dashboard instead of WebSocket: one-way fits the event strea
 - Search (`webapi.Search`): `type=track,album,playlist,episode`, `limit=5` (Spotify's maximum is 10 since February 2026), no `market`: with a user token Spotify uses the account's country anyway. Results are cut down to playable URIs (`spotify:<kind>:<22 base62>`; null and taken-down entries dropped) and images from `i.scdn.co` only, the one image host the CSP allows (playlist mosaics on other hosts come without an image). Answers are cached 60 s by lower-case query; a 429 stops all searches for `Retry-After` seconds (30 s if missing, at most 24 h); a 401 refreshes the access token and retries once.
 
 ### 3.8 Intent parser (`internal/intent`)
-Deterministic grammar first (no LLM required):
-`play <query>`, `queue <query>`, `pause`, `resume`, `next`, `back`, `volume <0-100|up|down>`, `shuffle on|off`, `repeat off|track|context`, `what's playing`.
-`<query>` → Web API search → best match → command. An LLM/voice front-end can later call `/api/v1/intent` as just another scoped client — it never gets more power than the token it holds.
+A fixed English grammar (no LLM), keywords in any case (decided 2026-12-15):
+`play`, `play [album|playlist|song] <name>`, `queue <name>`, `pause`, `resume`, `next`, `previous`, `volume <0-100>|up|down`, `shuffle on|off`, `repeat off|all|one`. No seek.
+- `play <name>` searches Spotify (`webapi.Search`) and plays the best match at once; the reply lists up to 3 alternatives, one of each kind first. A keyword picks the kind; without one, an album or playlist named exactly `<name>` (ignoring case) wins, else the top song (else the top album or playlist). Episodes are only reachable through search. `queue <name>` takes songs only (Soloist queues tracks only).
+- Mapping onto the allowlist (§3.6), nothing new: `play` → `play` (with the picked URI), `queue` → `add_to_queue`, `pause`, `resume` → `play`, `next` → `skip_next`, `previous` → `skip_prev`, `shuffle` → `set_shuffle`, `repeat` → the two repeat commands in Soloist's order, `volume` → `set_volume`. `volume up`/`down` move it by 10, `up` stopping at the ceiling.
+- Each command runs through the same code as `/commands` (`exec`): the caller's scopes (`control`, `volume`; `play`/`queue <name>` also `search`, checked before Spotify is asked), the volume ceiling and 20-per-call step, the control/volume rate limits and the confirming state event. A voice or LLM front-end can later call `/api/v1/intent` as just another scoped client — it never gets more power than the token it holds.
 
 ### 3.9 Health (`internal/health`)
 - Soloist reachable (upstream connected), pid file present.
@@ -196,7 +198,7 @@ phone ─POST /commands {skip_next} (Bearer)─► authn ─► scope control �
 
 **"play lofi beats"**
 ```
-POST /intent ─► parse(play, "lofi beats") ─► webapi.Search ─► pick top playlist/track URI
+POST /intent ─► Parse(play, "lofi beats") ─► webapi.Search ─► Pick (exact album/playlist, else top song)
             ─► upstream.Send(play{uri}) ─► confirm via context_changed/track_changed
 ```
 

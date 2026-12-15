@@ -73,7 +73,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 | Auth attempts per IP | `POST /session` 5 / min; any bad credential counts toward a lockout: after 5 / min the IP is locked 1 min, doubling per repeat up to 1 h |
 | `control` commands per identity | 30 / min, burst 5 (admin writes use the same class; admin reads use the read class) |
 | `set_volume` | 60 / min (sliders), burst 10, raise by at most 20 per call unless `admin` |
-| `search` / `intent` (M5) per identity | 20 / min, burst 5 |
+| `search` / `intent` (M5) per identity | 20 / min, burst 5, one bucket for both; the commands an intent sends also count against `control` / `set_volume` |
 | `GET /oauth/callback` per IP | the auth-attempt class: 5 / min, burst 5 |
 | Reads (`state`, `queue`, `history`, `stats`, `status`, SSE connect) per identity | 120 / min, burst 20 |
 | `health` per IP | 60 / min |

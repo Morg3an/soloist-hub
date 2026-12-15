@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -184,6 +185,8 @@ func probe(rt route) call {
 		c.body = `{"scopes":"read"}`
 	case "POST /api/v1/session":
 		c.body = `{"token":"shub_wrong"}`
+	case "POST /api/v1/intent":
+		c.body = `{"text":"pause"}`
 	case "GET /api/v1/search":
 		c.path += "?q=x"
 	}
@@ -939,5 +942,112 @@ func TestSearch(t *testing.T) {
 	expect(t, w, http.StatusServiceUnavailable)
 	if w.Header().Get("Retry-After") != "30" {
 		t.Fatalf("Retry-After %q", w.Header().Get("Retry-After"))
+	}
+}
+
+func TestIntent(t *testing.T) {
+	e := newEnv(t)
+	e.playing(30)
+	say := func(tok, text string) *httptest.ResponseRecorder {
+		e.clock.add(3 * time.Second) // the search/intent class refills one request per 3 s
+		return e.do(call{method: "POST", path: "/api/v1/intent", body: `{"text":` + strconv.Quote(text) + `}`, hdr: bearer(tok)})
+	}
+	sent := func(n int) []upstream.Command {
+		t.Helper()
+		e.up.mu.Lock()
+		defer e.up.mu.Unlock()
+		if len(e.up.sent) < n {
+			t.Fatalf("sent %d commands, want at least %d", len(e.up.sent), n)
+		}
+		return e.up.sent[len(e.up.sent)-n:]
+	}
+	ctl := e.token(auth.Control, auth.Volume)
+
+	w := say(ctl, "pause")
+	expect(t, w, http.StatusAccepted)
+	if c := sent(1)[0]; c.Name != "pause" || !strings.Contains(w.Body.String(), `"reply":"Paused"`) {
+		t.Fatalf("pause: %+v %s", c, w.Body)
+	}
+	expect(t, say(ctl, "repeat one"), http.StatusAccepted) // context off first, then track on
+	if c := sent(2); c[0].Name != "set_repeat_context" || *c[0].Enabled || c[1].Name != "set_repeat_track" || !*c[1].Enabled {
+		t.Fatalf("repeat one: %+v %+v", c[0], c[1])
+	}
+	for _, v := range []struct {
+		text     string
+		from, to int
+	}{{"volume up", 30, 40}, {"volume up", 75, 80}, {"volume down", 5, 0}, {"volume 50", 30, 50}} {
+		e.playing(v.from)
+		expect(t, say(ctl, v.text), http.StatusAccepted)
+		if c := sent(1)[0]; c.Name != "set_volume" || *c.Volume != v.to {
+			t.Fatalf("%s from %d: %+v", v.text, v.from, c)
+		}
+	}
+	e.playing(80)
+	expect(t, say(ctl, "volume up"), http.StatusUnprocessableEntity) // at the ceiling
+	expect(t, say(ctl, "volume 90"), http.StatusUnprocessableEntity) // above it: same rail as the slider
+	e.playing(30)
+	expect(t, say(ctl, "volume 70"), http.StatusUnprocessableEntity) // more than 20 up at once
+	w = say(ctl, "make it louder")
+	expect(t, w, http.StatusBadRequest)
+	if !strings.Contains(w.Body.String(), "shuffle on|off") {
+		t.Fatalf("unknown text should list the commands: %s", w.Body)
+	}
+	expect(t, say(ctl, ""), http.StatusBadRequest)
+
+	// Each command needs the scopes of what it does.
+	_, before := e.up.last()
+	expect(t, say(e.token(auth.Control), "volume 40"), http.StatusForbidden)
+	expect(t, say(e.token(auth.Search), "next"), http.StatusForbidden)
+	expect(t, say(ctl, "play something"), http.StatusForbidden) // no search scope
+	if _, after := e.up.last(); after != before {
+		t.Fatal("a refused intent sent a command")
+	}
+
+	// play / queue <name> search Spotify, then send play / add_to_queue.
+	answer := `{"tracks":{"items":[{"uri":"spotify:track:0123456789abcdefghijkl","name":"Blue Song","artists":[{"name":"A"}]}]},
+	 "albums":{"items":[{"uri":"spotify:album:0123456789abcdefghijkl","name":"Blue","artists":[{"name":"A"}]}]}}`
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("q") == "nothing" {
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(search.Close)
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"access_token":"at","refresh_token":"rt","expires_in":3600}`)
+	}))
+	t.Cleanup(tokens.Close)
+	sp, err := webapi.New("0123456789abcdef0123456789abcdef", "https://127.0.0.1:8443/oauth/callback", make([]byte, 32), e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.TokenURL, sp.SearchURL = tokens.URL, search.URL
+	e.s.cfg.Spotify = sp
+	u, _ := url.Parse(sp.Begin(e.clock.Now()))
+	if err := sp.Finish(context.Background(), u.Query().Get("state"), "c", e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	all := e.token(auth.Control, auth.Search)
+	w = say(all, "play blue")
+	expect(t, w, http.StatusAccepted)
+	var got struct {
+		Reply        string
+		Item         webapi.Item
+		Alternatives []webapi.Item
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if c := sent(1)[0]; c.Name != "play" || c.URI != "spotify:album:0123456789abcdefghijkl" || got.Reply != "Playing Blue – A" || len(got.Alternatives) != 1 {
+		t.Fatalf("play blue: %+v %s", c, w.Body)
+	}
+	expect(t, say(all, "queue blue"), http.StatusAccepted)
+	if c := sent(1)[0]; c.Name != "add_to_queue" || c.URI != "spotify:track:0123456789abcdefghijkl" {
+		t.Fatalf("queue blue: %+v", c)
+	}
+	expect(t, say(all, "play nothing"), http.StatusNotFound)
+
+	log, _ := e.db.AuditLog(context.Background(), 1, false)
+	if log[0].Action != "POST /api/v1/intent" || log[0].Args["text"] != "play nothing" {
+		t.Fatalf("audit %+v", log[0])
 	}
 }

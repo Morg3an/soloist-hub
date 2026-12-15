@@ -238,6 +238,8 @@ var routes = []route{
 	{"GET /api/v1/queue", auth.Read, readLimit, (*Server).queue},
 	{"GET /api/v1/events", auth.Read, readLimit, (*Server).events},
 	{"POST /api/v1/commands", authed, nil, (*Server).command},
+	// Shares the search class; each command it runs also counts against control/volume.
+	{"POST /api/v1/intent", authed, func(s *Server) *ratelimit.Limiter { return s.searches }, (*Server).intent},
 	{"GET /api/v1/history", auth.Read, readLimit, (*Server).history},
 	{"GET /api/v1/stats/top-tracks", auth.Read, readLimit, (*Server).topTracks},
 	{"GET /api/v1/stats/top-artists", auth.Read, readLimit, (*Server).topArtists},
