@@ -82,7 +82,7 @@ Exit criteria
 
 ---
 
-## M4 — Dashboard (≈ 2 weeks, can overlap M3 using a mock API) — slices done; exit check on the real hub pending
+## M4 — Dashboard (≈ 2 weeks, can overlap M3 using a mock API) — done
 
 **Goal:** a Spotify-feeling control room with a Soloist identity (see `ui.md`).
 
@@ -122,9 +122,18 @@ Deliverables
 
 Slices
 1. Done: Spotify sign-in: `internal/webapi` (PKCE, sealed refresh token in `kv`, access token refresh with rotation), `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback` (loopback, single-use state), `/status` `spotify`, Settings "Spotify account" with Connect/Disconnect, README setup (systemd credential + drop-in).
-2. Search: `GET /api/v1/search` (`search` scope, 20/min, 60 s cache, `Retry-After`), offered as a scope on the Access page.
+2. Search: `GET /api/v1/search` (`search` scope, 20/min, 60 s cache, `Retry-After`), offered as a scope on the Access page. API and `curl` only; the UI comes with the command bar.
 3. Intent: `internal/intent` grammar and `POST /api/v1/intent`.
-4. Command bar (`/` or `Ctrl+K`) on the dashboard; optional Library view.
+4. Command bar on the dashboard.
+5. After the exit check: Library view (your playlists and saved albums, with Play); needs Connect Spotify again for `playlist-read-private` and `user-library-read`.
+
+Decided 2026-12-15 (answers to the slice 2–5 questions):
+- Search shows tracks, albums, playlists and episodes (no artists: Soloist can't play one), 5 per kind, no market filter (everything in the catalogue; a region-locked result fails at Play with Soloist's error). Explicit results are shown with an E badge. The search text is stored in the audit log.
+- `search` is ticked by default on the Access page, with read, control and volume. Existing keys keep their scopes: devices are paired again to get `search` (scopes never grow silently).
+- Text commands, English only: play [album|playlist|song] X, play (resume), queue X, pause, resume, next, previous, volume N, volume up/down (±10), shuffle on/off, repeat off/all/one. No seek.
+- "play X": a keyword decides the kind; without one, an album or playlist whose name is exactly X wins, else the top song. It plays the best match at once and the reply lists 2–3 alternatives. "queue X" searches songs only (Soloist queues songs only).
+- Each text command needs the scopes of what it does: `control` for playback, `volume` for volume, `control` + `search` for play X / queue X; the volume ceiling and step rule apply as for the buttons.
+- Command bar: `/` and Ctrl+K on desktop, a search button in the phone top bar (tabs stay at five); live results after a pause in typing, Enter runs a command or plays the top result; no history kept; rows have Play, Queue (songs only) and Open in Spotify.
 
 Exit criteria
 - "play <album>", "queue <track>", "volume 30", "next" work end-to-end from the dashboard and via `curl`
