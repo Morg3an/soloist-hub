@@ -19,8 +19,7 @@ func (s *Server) health(q *req) {
 	q.json(http.StatusOK, map[string]bool{"ok": true})
 }
 
-// status: hub and upstream state. shortcut: no Soloist build expiry yet, that is
-// internal/health in M6.
+// status: hub, upstream and Soloist build state.
 func (s *Server) status(q *req) {
 	snap := s.state.Snapshot()
 	out := map[string]any{
@@ -136,7 +135,10 @@ func (s *Server) top(q *req, fn func(context.Context, time.Time, int) ([]store.T
 	if !ok {
 		return
 	}
-	tops, err := fn(q.r.Context(), q.now.AddDate(0, 0, -days), limit)
+	// Calendar days in the hub's zone, today included: the same window as overview.
+	t := q.now.In(time.Local)
+	since := time.Date(t.Year(), t.Month(), t.Day()-(days-1), 0, 0, 0, 0, time.Local)
+	tops, err := fn(q.r.Context(), since, limit)
 	if err != nil {
 		s.internal(q, err)
 		return

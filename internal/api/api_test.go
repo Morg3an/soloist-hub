@@ -720,6 +720,17 @@ func TestStatusAndStats(t *testing.T) {
 	if err := e.db.SavePlay(context.Background(), store.Play{Item: it, StartedAt: at, EndedAt: at.Add(time.Minute), ListenedMs: 60_000, Completed: true}); err != nil {
 		t.Fatal(err)
 	}
+	// A minute before the week's first local midnight: outside both overview and top lists.
+	n := e.clock.Now().In(time.Local)
+	old := time.Date(n.Year(), n.Month(), n.Day()-6, 0, 0, 0, 0, time.Local).Add(-time.Minute)
+	it2 := it
+	it2.URI = "spotify:track:0000000000000000000old"
+	if err := e.db.SavePlay(context.Background(), store.Play{Item: it2, StartedAt: old, EndedAt: old.Add(time.Minute), ListenedMs: 60_000, Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if w := e.do(call{method: "GET", path: "/api/v1/stats/top-tracks?days=7", hdr: tok}); strings.Contains(w.Body.String(), "old") {
+		t.Errorf("top-tracks?days=7 counts a play from before the week: %s", w.Body)
+	}
 	for path, want := range map[string]string{
 		"/api/v1/stats/overview?days=7":   `"plays":1`,
 		"/api/v1/history":                 `"cover":[{"url":"https://i.scdn.co/image/x","size":"small"}]`,
