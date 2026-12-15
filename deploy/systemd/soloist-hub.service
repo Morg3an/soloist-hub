@@ -1,4 +1,4 @@
-# Install: install -d -m 700 ~/.local/share/soloist-hub   # ReadWritePaths must exist
+# Install: install -d -m 700 ~/.local/share/soloist-hub   # BindPaths must exist
 #          install -m 755 bin/soloist-hub ~/.local/bin/ &&
 #          soloist-hub cert init [-host <LAN/VPN IP or name>] &&   # else serve makes a loopback-only cert
 #          systemctl --user link "$PWD/deploy/systemd/soloist-hub.service"   # from the repo root
@@ -11,19 +11,41 @@ Wants=soloist.service
 [Service]
 # HTTPS on 127.0.0.1:8443 by default. LAN/VPN is opt-in: add e.g. -listen 192.168.1.10:8443
 # (an address in the cert from cert init) and open the port in a trusted firewalld zone only.
+# Keep -ws: the sandbox hides Soloist's data dir (and its API key), so ws.addr/ws.port
+# can't be read from here.
 ExecStart=%h/.local/bin/soloist-hub serve -ws 127.0.0.1:9090 -max-volume 80
 Restart=on-failure
 RestartSec=5
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
 ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.local/share/soloist-hub
+# Home is an empty tmpfs: only the binary and the hub's own data dir are visible.
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/soloist-hub
+BindPaths=%h/.local/share/soloist-hub
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+KeyringMode=private
+CapabilityBoundingSet=
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=default.target

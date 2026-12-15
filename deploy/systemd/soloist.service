@@ -1,4 +1,4 @@
-# Install: install -d -m 700 ~/.local/share/soloist ~/.cache/soloist   # ReadWritePaths must exist
+# Install: install -d -m 700 ~/.local/share/soloist ~/.cache/soloist   # BindPaths must exist
 #          systemctl --user link "$PWD/deploy/systemd/soloist.service"   # from the repo root
 # Hardening rationale: docs/security.md §6. Check with: systemd-analyze --user security soloist
 [Unit]
@@ -18,13 +18,36 @@ RestartPreventExitStatus=1 10
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
+# Audio goes through the sound server sockets in /run/user, never /dev/snd.
+PrivateDevices=yes
+PrivateUsers=yes
 ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.local/share/soloist %h/.cache/soloist
+# Home and /run/user are empty tmpfs: only the binary, Soloist's own dirs and the audio
+# sockets (PipeWire, and Pulse, which Soloist uses for output) are visible.
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/soloist -%t/pulse -%t/pipewire-0
+BindPaths=%h/.local/share/soloist %h/.cache/soloist
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+# AF_NETLINK: interface list for Spotify Connect (zeroconf).
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+KeyringMode=private
+CapabilityBoundingSet=
 LockPersonality=yes
+# Not set, so audio keeps working: RestrictRealtime (audio threads may use realtime
+# priority), ProcSubset=pid (audio libraries read /proc/cpuinfo), MemoryDenyWriteExecute
+# (closed binary, untested).
 MemoryDenyWriteExecute=no
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=default.target

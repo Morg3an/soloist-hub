@@ -54,7 +54,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 
 ### Sessions (dashboard)
 - `POST /api/v1/session` with a token or a short-lived **pairing code** (8 chars `XXXX-XXXX`, Crockford base32 = 40 bits, 5-minute TTL, single use and consumed atomically, printed by `soloist-hub pair [-scopes …]`). Failed attempts feed the per-IP lockout, so guessing is hopeless within the TTL. A used code creates a token named `<name> (paired)` whose secret is never shown and which expires with the session, so `token list` shows every paired device and `token revoke` ends its session.
-- Session cookie: `__Host-shub_session` = `shs_` + 32 random bytes, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute (never past the token's own expiry). Stored hashed. `DELETE /api/v1/session` logs out. Expired sessions and pairing codes are deleted daily.
+- Session cookie: `__Host-shub_session` = `shs_` + 32 random bytes, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute (never past the token's own expiry). Stored hashed. `DELETE /api/v1/session` logs out. Expired sessions and pairing codes are deleted daily, and tokens 30 days after they expire (with their sessions).
 - CSRF: separate random token returned in JSON, sent as `X-CSRF-Token` on every unsafe method of a cookie session, stored hashed. Bearer requests need none (a foreign page can't attach the header).
 - Origin: unsafe methods and SSE refuse an `Origin` that isn't `https://<allowed host>:<port>` and any `Sec-Fetch-Site` other than `same-origin`/`none`. Requests with neither header (curl, apps) are allowed: they must carry a bearer token.
 
@@ -112,30 +112,19 @@ tar -xzf soloist_release_x86_64.tar.gz && file soloist   # ELF 64-bit x86-64
 ```
 `soloist-hub doctor` re-checks: binary hash vs log, version, days to expiry.
 
-### Sandboxed user unit (`deploy/systemd/soloist.service`)
-```ini
-[Service]
-ExecStart=%h/.local/bin/soloist -n %H -w 127.0.0.1:9090   # no -k: key stored via setup-api-key
-Restart=on-failure
-RestartPreventExitStatus=1 10                        # 10 expired build, 1 bad args/locked: stop, don't loop
-UMask=0077                                           # data/cache files 0600, dirs 0700
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=%h/.local/share/soloist %h/.cache/soloist
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-LockPersonality=yes
-MemoryDenyWriteExecute=no                            # test before enabling; JITs may need W^X off
-SystemCallArchitectures=native
-```
-(User units support fewer sandbox options than system units; verify with `systemd-analyze --user security soloist`.)
+### Sandboxed user units (`deploy/systemd/`)
+Both units run with (see the files for the exact lines):
+- **Filesystem:** `ProtectSystem=strict`, `ProtectHome=tmpfs` (home and `/run/user` are empty except the binary, bound read-only, the service's own data dirs and, for Soloist, the PipeWire and Pulse sockets), `PrivateTmp`, `PrivateDevices` (Soloist plays through the PipeWire socket, never `/dev/snd`), `UMask=0077`.
+- **Kernel and system:** `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `ProtectProc=invisible`, `PrivateUsers`, `CapabilityBoundingSet=` (empty), `NoNewPrivileges`, `RestrictSUIDSGID`, `RestrictNamespaces`, `KeyringMode=private`, `LockPersonality`.
+- **Syscalls and sockets:** `SystemCallFilter=@system-service` (EPERM, not kill), `SystemCallArchitectures=native`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (+ `AF_NETLINK` for Soloist's zeroconf interface list).
+- **Soloist only:** `RestartPreventExitStatus=1 10` (10 expired build, 1 bad args/locked: stop, don't loop); no `-k`, the key is stored via `setup-api-key`. Not set, so audio keeps working: `RestrictRealtime` (audio threads may use realtime priority), `ProcSubset=pid` (audio libraries read `/proc/cpuinfo`), `MemoryDenyWriteExecute` (closed binary, untested).
+- **Hub only:** also `RestrictRealtime`, `ProcSubset=pid`, `MemoryDenyWriteExecute=yes` (a static Go binary needs no W+X memory) and `SystemCallFilter=~@privileged @resources`.
 
-The hub's own unit (`deploy/systemd/soloist-hub.service`) uses the same sandbox plus `MemoryDenyWriteExecute=yes` (a static Go binary needs no W+X memory) and can only write `~/.local/share/soloist-hub`.
+`systemd-analyze --user security` (lower is better): soloist 1.5, soloist-hub 1.1 (both were ~8 before 2026-12-15). Re-check after editing a unit; a release must not score worse.
 
 Store the API key once (Soloist ≥ 1.4; it reads stdin without echo and needs the data dir unlocked):
 ```bash
-install -d -m 700 ~/.local/share/soloist ~/.cache/soloist ~/.local/share/soloist-hub   # also needed before first start: ReadWritePaths must exist
+install -d -m 700 ~/.local/share/soloist ~/.cache/soloist ~/.local/share/soloist-hub   # also needed before first start: BindPaths must exist
 systemctl --user stop soloist && soloist setup-api-key && systemctl --user start soloist
 ```
 Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (process list).

@@ -134,7 +134,8 @@ down is never limited. Every request is
 in the audit log (`GET /api/v1/admin/audit`, admin token, from the host itself).
 
 `watch` and `serve` find Soloist via `-ws 127.0.0.1:9090`, or, without `-ws`, from the
-`ws.addr`/`ws.port` files in Soloist's data dir (works with `--ws 127.0.0.1:0`). Read commands
+`ws.addr`/`ws.port` files in Soloist's data dir (works with `--ws 127.0.0.1:0`; the systemd unit
+always needs `-ws`, because its sandbox hides Soloist's data dir). Read commands
 take `-db` to point at another database.
 
 How a play is counted (≥ 30 s or ≥ 50 % of the track), what counts as a skip, and how seeks,
