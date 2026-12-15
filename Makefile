@@ -16,6 +16,9 @@ build: web
 # The dashboard, embedded by the Go build (web/embed.go). Bun version: web/.bun-version.
 web:
 	cd web && bun install --frozen-lockfile && bun run build
+	@# Some npm packages ship Go code (flatted, via eslint). A go.mod makes node_modules its own
+	@# module, so ./... in go test, vet, gosec and the linters never builds or scans it.
+	printf 'module ignore\n' > web/node_modules/go.mod
 
 # A recorded Soloist session for dashboard work without Spotify (cmd/fake-soloist).
 fake-soloist:
@@ -45,7 +48,7 @@ lint:
 
 sec:
 	govulncheck ./...
-	gosec ./...
+	gosec -exclude-dir=node_modules ./...
 	osv-scanner scan source -r .
 	semgrep scan --error --config p/golang --config p/secrets --config p/owasp-top-ten --config p/typescript
 	trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret,misconfig --skip-files .env .
