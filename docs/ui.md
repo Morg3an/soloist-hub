@@ -81,6 +81,7 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 - Progress (interpolated), elapsed/total; seek by drag (sends `seek` on release only).
 - Controls: prev, play/pause, next, shuffle, repeat (off/context/track cycle), volume slider (debounced 150 ms, capped by server ceiling — show the ceiling as a tick on the slider).
 - Context chip: "Playing from *Playlist name*" / "Autoplay".
+- "Open in Spotify" pill: opens the item on `open.spotify.com` in a new tab (`rel="noopener noreferrer"`). The link is built only from a validated URI (known type, 22-character base62 ID), never from free text, so it can't point anywhere else. Also on queue, history and stats rows.
 - Spotlight state + "live" dot (green = connected, spotlight-amber = reconnecting, grey = down).
 - `Ctrl+K` / `/` command bar (M5): "play …", "queue …", "volume 30".
 
@@ -89,10 +90,11 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 - Add-to-queue via search (M5). Reorder/jump not available (Soloist limitation, upstream #37) — show a subtle tooltip instead of a dead button.
 
 ### 4.3 Stats (from the logger)
-- Header tiles: listening hours (7/30/365 d), plays, skip rate, top source.
+- Range switch: Week / Month / Year.
+- Header tiles: Listened, Plays, Played to the end (%), Skipped (%).
 - Top tracks / artists / albums (cover grid, Spotify-shelf style, horizontal scroll).
 - Listening heatmap: day-of-week × hour (spotlight-amber scale).
-- Daily minutes line chart; completion vs skip bar.
+- "Listening per day" bars with the busiest day called out and a "Show as a table" toggle (screen readers, exact numbers); completion vs skip bar.
 - Date range picker; everything also downloadable as CSV.
 - Charts: uPlot (tiny, canvas) styled with tokens.
 

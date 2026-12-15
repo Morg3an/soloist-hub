@@ -93,6 +93,17 @@ Deliverables
 - Strict CSP verified, no third-party runtime requests except Spotify cover CDN
 - Playwright e2e for login/pairing, controls, queue, stats; Lighthouse a11y ≥ 95
 
+Slices (each one reviewable on its own; target look: sidebar, floating player bar, Stats and Device pages as in the 2026-12-15 reference photos, under `ui.md`'s rules)
+1. Done: `web/` scaffold, embedded serving, pairing screen, Stage with play/pause/prev/next.
+2. Done: Stage controls (seek, volume with the ceiling tick and +20 rule, shuffle, repeat, keyboard), "Open in Spotify", `max_volume` in `/status`; fix: SSE streams no longer reset after 10 s idle over HTTP/2.
+3. App shell + Queue: hash routes (`#/stage`, `#/queue`, …), sidebar on desktop and bottom tabs on phones, floating player bar on every view (cover, title, transport, progress, shuffle, repeat, volume), live dot in the sidebar, cover-colour gradient behind the app. Queue: "Played before" (collapsed), Now, Up next (≤ 80) with source tags, "Open in Spotify" per row.
+4. Stats + History: new `read` endpoints `stats/summary` (listened, plays, played-to-the-end %, skipped %), `stats/daily` (minutes per day) and `stats/heatmap` (weekday × hour), each rate-limited, audited and tested for 401/403/429. Week / Month / Year switch, "Listening per day" bars with "Show as a table", "When you listen" heatmap, top tracks and artists shelves with covers. History: list with covers, badges and filters.
+5. Device & Health: `/status` gains hub version and uptime, upstream reconnects, events received and unreadable frames, Soloist version, build date and expiry (`internal/health`). Expiry ring gauge, warn/expired banners, "Stop playing here" (`deactivate`, admin, with a confirm step), raw state inspector.
+6. Access + Settings (admin, loopback only): "Let something in": pairing code (new admin endpoint `POST /api/v1/admin/pairing-codes`, countdown) or a script token, scope checkboxes with plain descriptions, secret shown once with a QR code; keys table with revoke; open sessions; audit log viewer. Settings shows the ceiling and thresholds read-only.
+7. Finish: Playwright e2e against `make fake-soloist` (pairing, controls, queue, stats), `make dev`, eslint, Figtree font, Lighthouse a11y ≥ 95, a 360 px pass on every view.
+
+Not in M4: lyrics (no licensed source; never scraped), the Spotify app's own library sidebar and Connect device picker (need the Web API: see M5).
+
 Exit criteria
 - Dashboard usable on desktop and at phone width (360 px, ready for a phone if LAN access is ever switched on); all controls work through the gateway with proper scopes
 
@@ -107,6 +118,7 @@ Deliverables
 - `internal/intent`: deterministic grammar + tests
 - Endpoints `search`, `intent`; dashboard command bar (`/` or `Ctrl+K`)
 - Rate limiting + caching for Web API calls
+- Library view (optional, `playlist-read-private`, `user-library-read`): your playlists and saved albums, "play" and "Open in Spotify" on each
 
 Exit criteria
 - "play <album>", "queue <track>", "volume 30", "next" work end-to-end from the dashboard and via `curl`
