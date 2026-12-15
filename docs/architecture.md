@@ -61,7 +61,7 @@ docs/                       these documents
 ### 3.1 Upstream client (`internal/upstream`)
 - Connects to `ws://127.0.0.1:<port>`. Port comes from config (fixed, recommended `9090`), falling back to reading `ws.port` / `ws.addr` from Soloist's data dir (`~/.local/share/soloist` or `$STATE_DIRECTORY`).
 - **Single connection**, reconnect with exponential backoff + jitter (250 ms → 30 s cap).
-- After every (re)connect: the first frame must be `auth_state` (anything else drops the connection). On every `auth_state` with `logged_in: true` send `get_state` and `get_queue` (limit 80) to resync; while logged out these would only return an `error` event, so the hub waits for login. Never trust cached state across a reconnect: `state` resets on `Connected`/`Disconnected`.
+- After every (re)connect: the first frame must be `auth_state` (anything else drops the connection). On every `auth_state` with `logged_in: true` send `get_state` and `get_queue` (limit 80) to resync, and send `get_queue` again after every `queue_changed` broadcast (it holds ≤ 10 entries; the reply, also `queue_changed`, is not answered again); while logged out these would only return an `error` event, so the hub waits for login. Never trust cached state across a reconnect: `state` resets on `Connected`/`Disconnected`.
 - Discovery: a configured `addr:port`, or `ws.addr`/`ws.port` re-read from the data dir before every dial (port 0 changes on restart). Only loopback IP literals are accepted, from either source.
 - Read limit 1 MiB per frame (oversized → reconnect). Typed decoding with required-field and range checks (status enum, volume 0–100, speed ≥ 0); unknown fields ignored. Unknown event types and invalid frames are counted (`Unknown()`, `Invalid()`) and skipped, not fatal.
 - Wire format (official WebSocket API reference): client frames are `{"type":"command","command":…, <args>}`; failures come back as `{"type":"error","message":…}` to the sender only and never close the connection. `get_queue` `limit` 0 = all entries.
@@ -126,7 +126,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |
 | POST | `/api/v1/commands` | per command | `{ "command": "skip_next", "args": {…} }` |
 | GET | `/api/v1/history` | `read` | paged plays |
-| GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists with `uri` and `cover` (tracks) |
+| GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists with `uri` and `cover` (tracks); `days` are calendar days in the hub's time zone, today included, like `stats/overview` |
 | GET | `/api/v1/stats/overview?days=` (1–366) | `read` | listened ms, counted plays, skips, plays by source, minutes per day and a weekday × hour heatmap, in the hub's time zone |
 | GET | `/api/v1/search?q=&type=` | `search` | Web API search proxy |
 | POST | `/api/v1/intent` | `control` | `{ "text": "play lofi beats" }` |

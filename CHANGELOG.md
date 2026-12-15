@@ -10,7 +10,7 @@
 - "Open in Spotify": opens the track on `open.spotify.com`, built only from a validated URI, in a new tab without opener or referrer.
 - App shell: sidebar on desktop, bottom tabs on phones, hash routes, floating player bar on every view but the Stage, cover-colour tint (when the image CDN allows reading pixels), live dot, expiry banner.
 - Queue (played before / now / up next, source tags), History (filter, skipped only), Stats (Week/Month/Year, tiles, listening per day with a table view, weekday × hour heatmap, top tracks with covers, top artists), Device (connection, counters, "Stop playing here", Soloist build ring with days left, hub version and uptime, raw state). "Open in Spotify" on every row.
-- API: `GET /api/v1/stats/overview`; `/status` adds hub version and start time, upstream counters and the Soloist build from `soloist-hashes.log` (`internal/health`); history and top lists carry `uri` and `cover`.
+- API: `GET /api/v1/stats/overview`; `/status` adds hub version and start time, upstream counters and the Soloist build from `soloist-hashes.log` (`internal/health`); history and top lists carry `uri` and `cover`. The hub re-reads the full queue (up to 80) after each Soloist queue update, which holds only 10; top lists use the same calendar-day window as the overview.
 - Fix: SSE streams were reset 10 s after the last event over HTTP/2 (every browser), so the dashboard kept reconnecting; the write deadline is now cleared after each event.
 
 ## M3 — Authenticated gateway
