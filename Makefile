@@ -8,28 +8,39 @@ GO ?= go
 export GOTOOLCHAIN ?= auto
 export PATH := $(shell GOTOOLCHAIN=auto $(GO) env GOROOT)/bin:$(shell $(GO) env GOPATH)/bin:$(PATH)
 
-.PHONY: build test lint sec tools deps-update
+.PHONY: build web fake-soloist test lint sec tools deps-update
 
-build:
+build: web
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/soloist-hub ./cmd/soloist-hub
+
+# The dashboard, embedded by the Go build (web/embed.go). Bun version: web/.bun-version.
+web:
+	cd web && bun install --frozen-lockfile && bun run build
+
+# A recorded Soloist session for dashboard work without Spotify (cmd/fake-soloist).
+fake-soloist:
+	$(GO) run ./cmd/fake-soloist
 
 # -race needs cgo (gcc), so it is the one place CGO_ENABLED isn't forced to 0.
 test:
 	$(GO) test -race ./...
+	cd web && bun run test
 
 lint:
 	@out=$$(gofumpt -l .); if [ -n "$$out" ]; then echo "gofumpt needed:"; echo "$$out"; exit 1; fi
 	$(GO) vet ./...
 	staticcheck ./...
 	golangci-lint run
+	cd web && bun run check && bun run format
 
 sec:
 	govulncheck ./...
 	gosec ./...
 	osv-scanner scan source -r .
-	semgrep scan --error --config p/golang --config p/secrets --config p/owasp-top-ten
+	semgrep scan --error --config p/golang --config p/secrets --config p/owasp-top-ten --config p/typescript
 	trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret,misconfig --skip-files .env .
 	gitleaks git --redact
+	cd web && bun audit --audit-level=high
 
 # Go tools via go install; golangci-lint, trivy and semgrep via the release script
 # (checksum-verified archives, docs/dependencies_and_plugins.md §4).

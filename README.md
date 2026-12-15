@@ -14,8 +14,8 @@ it, and everything else talks to soloist-hub.
 | M0 Foundations | done | Sandboxed `soloist` user unit, CI, secret scanning, pinned tooling |
 | M1 Upstream core | done | Robust Soloist client (reconnect, resync), live `watch` view |
 | M2 Listening logger | done | Local listening history in SQLite: `history`, `stats`, `data export/purge` |
-| M3 Gateway | built, awaiting local manual checks | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
-| M4 Dashboard | planned | Embedded web dashboard (desktop, phone-width ready) |
+| M3 Gateway | done | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
+| M4 Dashboard | in progress: pairing + Stage | Embedded web dashboard (desktop, phone-width ready) |
 | M5 Search & text control | planned | "play <album>", "queue <track>" via the Spotify Web API |
 | M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
 

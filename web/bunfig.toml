@@ -1,0 +1,4 @@
+[install]
+exact = true               # exact versions in package.json, no ^ ranges
+saveTextLockfile = true    # reviewable bun.lock diffs
+minimumReleaseAge = 604800 # 7 days cool-down against fresh malicious publishes

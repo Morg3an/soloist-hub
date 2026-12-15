@@ -53,7 +53,7 @@ go mod tidy && go mod verify
 |---|---|---|
 | `svelte` (5.x) | dep | UI |
 | `vite`, `@sveltejs/vite-plugin-svelte` | dev | build |
-| `typescript`, `svelte-check` | dev | types |
+| `typescript`, `svelte-check` | dev | types (TypeScript stays on 6.x: 7.x is the Go-native compiler without the JS API `svelte-check` uses) |
 | `@lucide/svelte` | dep | icons |
 | `@fontsource/figtree`, `@fontsource/jetbrains-mono` | dep | self-hosted fonts (no CDN) |
 | `uplot` | dep | charts (≈ 50 kB, canvas) |
@@ -62,6 +62,8 @@ go mod tidy && go mod verify
 | `vitest`, `@testing-library/svelte`, `jsdom` | dev | unit tests |
 | `@playwright/test` | dev | e2e |
 | `eslint`, `eslint-plugin-svelte`, `typescript-eslint`, `prettier`, `prettier-plugin-svelte` | dev | lint/format |
+
+Added so far (M4 slice 1): `svelte`, `@lucide/svelte`, `vite`, `@sveltejs/vite-plugin-svelte`, `typescript`, `svelte-check`, `vitest`, `prettier`, `prettier-plugin-svelte`. The rest come with the slice that needs them.
 
 Install (latest at time of adding, then locked):
 ```bash

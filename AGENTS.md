@@ -29,8 +29,7 @@ make deps-update  # see docs/dependencies_and_plugins.md
 make tools        # install pinned dev tools from tools/versions.env (also used by CI)
 make fake-soloist # start the fake Soloist WS for local work without Spotify
 ```
-`make dev`, `e2e` and `fake-soloist` (and the web parts of `lint`/`test`/`sec`) are added with M1/M4;
-until then the Makefile only has the Go targets. `make test` needs gcc (`-race` requires cgo).
+`make fake-soloist` and the web parts of `build`/`lint`/`test`/`sec` exist; `make dev` and `e2e` come later in M4. `make test` needs gcc (`-race` requires cgo).
 A change is **not done** until `make lint test sec` passes.
 
 ## Repository map

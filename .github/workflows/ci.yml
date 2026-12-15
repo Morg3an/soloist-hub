@@ -21,9 +21,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/.bun-version
+          no-cache: true
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH" # release tools + pipx
       - run: make tools
-      - run: make build
+      - run: make build # web (bun install --frozen-lockfile) + go
       - run: make test
-      - run: make lint # gofumpt, vet, staticcheck, golangci-lint
-      - run: make sec # govulncheck, gosec, osv-scanner, semgrep, trivy, gitleaks
+      - run: make lint # gofumpt, vet, staticcheck, golangci-lint, svelte-check, prettier
+      - run: make sec # govulncheck, gosec, osv-scanner, semgrep, trivy, gitleaks, bun audit

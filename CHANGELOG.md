@@ -1,6 +1,15 @@
 # Changelog
 
+## M4 — Dashboard (in progress)
+- `web/`: Svelte 5 + Vite + TypeScript, Bun with a 7-day release cool-down and no install scripts. Pairing screen (code or `shub_` token) and Stage: cover, title, artists, live progress, play/pause/previous/next, Soloist up/down and wake-up banners, spotlight that dims on pause.
+- Live data: one `EventSource` on `/api/v1/events`; on events the dashboard re-reads `/api/v1/state` (≤ 2/s).
+- Served from the binary (`go:embed`) under `/`: public, Host-checked and rate-limited, not audited (`security.md` §4). No inline scripts or styles; the CSP is unchanged.
+- `make build` builds the dashboard first; `make test/lint/sec` add vitest, svelte-check, prettier, semgrep `p/typescript` and `bun audit`; CI installs Bun from `web/.bun-version`.
+- `make fake-soloist` (`cmd/fake-soloist`) replays a scrubbed recording for dashboard work without Spotify.
+
 ## M3 — Authenticated gateway
+Exit check passed 2026-12-15: loopback token and paired-session control, volume ceiling, admin refused, CSRF/cross-site attempts refused in Firefox, plus the optional phone check over LAN.
+
 - `internal/api`: HTTPS API (TLS 1.3 only, HTTP/2) with the middleware chain from `docs/architecture.md` §3.6: request id, Host allowlist (= cert names, 421), bearer token or session cookie, CSRF on cookie sessions, Origin/`Sec-Fetch-Site` checks, per-identity rate limits, scope check, audit entry for every request. Security headers (CSP, HSTS, nosniff, no-referrer, no-store) on every response.
 - Endpoints: `health`, `status`, `state`, `queue`, `events` (SSE, ≤ 4 per identity, credentials re-checked every 25 s), `commands`, `history`, `stats/top-tracks|top-artists`, `session` (login/logout), `admin/tokens`, `admin/audit`.
 - Command allowlist with typed arguments, URI checks, volume ceiling (`-max-volume`, default 80) and step limit; commands are confirmed by state events (`confirmed_by`). `admin` only counts from loopback until mTLS (M6).
