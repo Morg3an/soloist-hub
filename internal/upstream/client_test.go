@@ -253,8 +253,8 @@ func TestSkipsBadFramesAndStaysConnected(t *testing.T) {
 	if v := next[VolumeChanged](h); v.Volume != 7 {
 		t.Fatalf("volume %d", v.Volume)
 	}
-	if h.client.Unknown() != 1 || h.client.Invalid() != 2 {
-		t.Fatalf("unknown %d invalid %d, want 1 and 2", h.client.Unknown(), h.client.Invalid())
+	if st := h.client.Stats(); st != (Stats{Connects: 1, Events: 2, Unknown: 1, Invalid: 2}) {
+		t.Fatalf("stats %+v, want 1 connect, 2 events (auth_state, volume 7), 1 unknown, 2 invalid", st)
 	}
 	if s.Accepted() != 1 {
 		t.Fatalf("reconnected on a bad frame")

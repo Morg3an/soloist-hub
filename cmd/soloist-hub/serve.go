@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -89,7 +90,12 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	go func() { _ = up.Run(ctx) }()
 	go prune(ctx, db, log)
 
-	srv := api.NewHTTPServer(addrs[0], api.New(api.Config{Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files()}, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
+	cfg := api.Config{
+		Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files(),
+		Version: version(), Upstream: up.Stats,
+		HashesLog: filepath.Join(filepath.Dir(*dbPath), "soloist-hashes.log"), // AGENTS.md: logged at install
+	}
+	srv := api.NewHTTPServer(addrs[0], api.New(cfg, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
 	// The first address (loopback) is required. Any other that isn't in the certificate or
 	// can't be opened is skipped with an error, so a forgotten `cert init -host` or a VPN that
 	// isn't up yet doesn't stop the hub and its logger.
@@ -148,6 +154,27 @@ func listenAddrs(list string) (addrs []string, port string, err error) {
 		addrs = append(addrs, net.JoinHostPort(h, p))
 	}
 	return addrs, port, nil
+}
+
+// version is the git revision the binary was built from, or "dev".
+func version() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	var rev, dirty string
+	for _, kv := range bi.Settings {
+		switch {
+		case kv.Key == "vcs.revision":
+			rev = kv.Value
+		case kv.Key == "vcs.modified" && kv.Value == "true":
+			dirty = "-dirty"
+		}
+	}
+	if len(rev) < 12 {
+		return "dev"
+	}
+	return rev[:12] + dirty
 }
 
 // listenOne opens one HTTPS listener; its host must be a certificate name, which also

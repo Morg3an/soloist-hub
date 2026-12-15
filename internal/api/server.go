@@ -54,6 +54,11 @@ type Config struct {
 	Port      string   // listening port, for the Origin allowlist
 	MaxVolume int      // volume ceiling for every caller, admin included
 	Web       fs.FS    // built dashboard (web.Files()); nil serves none
+
+	// For /status; each may be empty.
+	Version   string                // hub build
+	Upstream  func() upstream.Stats // Soloist client counters
+	HashesLog string                // soloist-hashes.log, for the Soloist build and expiry
 }
 
 // Server serves the API. Create it with New.
@@ -68,6 +73,7 @@ type Server struct {
 	log     *slog.Logger
 
 	confirmTimeout, keepalive, sseWrite time.Duration
+	started                             time.Time
 
 	lockout               *ratelimit.Lockout // failed credentials per IP
 	login, public, audit  *ratelimit.Limiter // per IP
@@ -84,6 +90,7 @@ func New(cfg Config, db *store.Store, st *state.State, b *bus.Bus[upstream.Event
 		confirmTimeout: 2 * time.Second,
 		keepalive:      25 * time.Second,
 		sseWrite:       10 * time.Second,
+		started:        c.Now(),
 		lockout:        ratelimit.NewLockout(c, 5, 5),
 		login:          ratelimit.New(c, 5, 5),
 		public:         ratelimit.New(c, 60, 10),
@@ -229,6 +236,7 @@ var routes = []route{
 	{"GET /api/v1/history", auth.Read, readLimit, (*Server).history},
 	{"GET /api/v1/stats/top-tracks", auth.Read, readLimit, (*Server).topTracks},
 	{"GET /api/v1/stats/top-artists", auth.Read, readLimit, (*Server).topArtists},
+	{"GET /api/v1/stats/overview", auth.Read, readLimit, (*Server).overview},
 	{"POST /api/v1/session", public, func(s *Server) *ratelimit.Limiter { return s.login }, (*Server).createSession},
 	{"DELETE /api/v1/session", auth.Read, readLimit, (*Server).deleteSession},
 	{"GET /api/v1/admin/tokens", auth.Admin, controlLimit, (*Server).listTokens},

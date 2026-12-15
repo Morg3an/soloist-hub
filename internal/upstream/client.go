@@ -38,6 +38,7 @@ type Client struct {
 	minBackoff, maxBackoff time.Duration
 	ackTimeout             time.Duration
 	unknown, invalid       atomic.Uint64
+	connects, events       atomic.Uint64
 }
 
 // Command is a control command. Only the fields its Name uses are sent; the frame is always
@@ -116,10 +117,18 @@ func New(resolve func() (string, error), publish func(Event), log *slog.Logger) 
 	}
 }
 
-// Unknown counts frames with an event type this hub doesn't know. Invalid counts frames
-// that failed to decode or validate. Both are skipped, not fatal.
-func (c *Client) Unknown() uint64 { return c.unknown.Load() }
-func (c *Client) Invalid() uint64 { return c.invalid.Load() }
+// Stats are the client's counters since the hub started. Unknown frames (an event type this
+// hub doesn't know) and invalid ones (failed to decode or validate) are skipped, not fatal.
+type Stats struct {
+	Connects uint64 `json:"connects"` // sessions that got as far as auth_state
+	Events   uint64 `json:"events"`   // events decoded and published
+	Unknown  uint64 `json:"unknown"`
+	Invalid  uint64 `json:"invalid"`
+}
+
+func (c *Client) Stats() Stats {
+	return Stats{c.connects.Load(), c.events.Load(), c.unknown.Load(), c.invalid.Load()}
+}
 
 // Run connects and reconnects until ctx is done, then returns ctx.Err().
 func (c *Client) Run(ctx context.Context) error {
@@ -238,6 +247,7 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 					return false, fmt.Errorf("soloist protocol: first event %T, want auth_state", ev)
 				}
 				connected = true
+				c.connects.Add(1)
 				c.up.Store(true)
 				c.log.Info("soloist upstream connected", "addr", addr)
 				c.publish(Connected{})
@@ -252,6 +262,7 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 					settle(&SoloistError{Message: e.Message})
 				}
 			}
+			c.events.Add(1)
 			c.publish(ev)
 			// Never trust cached state across a (re)connect or login: ask for a full snapshot.
 			if a, ok := ev.(AuthState); ok && a.LoggedIn {

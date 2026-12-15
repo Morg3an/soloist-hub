@@ -120,13 +120,14 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/health` | none | liveness only (no details) |
-| GET | `/api/v1/status` | `read` | hub + upstream + Soloist build expiry; `max_volume` (the ceiling) |
+| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown) |
 | GET | `/api/v1/state` | `read` | current snapshot |
 | GET | `/api/v1/queue?limit=` | `read` | queue (≤ 80) |
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |
 | POST | `/api/v1/commands` | per command | `{ "command": "skip_next", "args": {…} }` |
 | GET | `/api/v1/history` | `read` | paged plays |
-| GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists (hours, skip rate, heatmap come with M4) |
+| GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists with `uri` and `cover` (tracks) |
+| GET | `/api/v1/stats/overview?days=` (1–366) | `read` | listened ms, counted plays, skips, plays by source, minutes per day and a weekday × hour heatmap, in the hub's time zone |
 | GET | `/api/v1/search?q=&type=` | `search` | Web API search proxy |
 | POST | `/api/v1/intent` | `control` | `{ "text": "play lofi beats" }` |
 | POST | `/api/v1/session` | — | `{"token"}` or `{"code", "name"?}` → session cookie + `csrf_token` |

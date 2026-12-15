@@ -181,12 +181,14 @@ type Row struct {
 	ListenedMs         int64
 	Completed, Skipped bool
 	Seeks              int
+	CoverJSON          string // [{"url":…,"size":…}] as Soloist sent it
 }
 
 const rowSelect = `
 	SELECT p.started_at, p.ended_at, t.uri, t.entity_type, t.name,
 	       coalesce((SELECT group_concat(json_extract(value, '$.name'), ', ') FROM json_each(t.creators_json)), ''),
-	       t.album_name, p.source, p.context_uri, p.listened_ms, p.completed, p.skipped, p.seeks
+	       t.album_name, p.source, p.context_uri, p.listened_ms, p.completed, p.skipped, p.seeks,
+	       t.cover_json
 	FROM plays p JOIN tracks t ON t.uri = p.track_uri`
 
 // History returns the most recent plays and skips, newest first.
@@ -212,7 +214,7 @@ func (s *Store) query(ctx context.Context, fn func(Row) error, q string, args ..
 		var r Row
 		var started, ended int64
 		if err := rs.Scan(&started, &ended, &r.URI, &r.EntityType, &r.Name, &r.Artists, &r.Album,
-			&r.Source, &r.ContextURI, &r.ListenedMs, &r.Completed, &r.Skipped, &r.Seeks); err != nil {
+			&r.Source, &r.ContextURI, &r.ListenedMs, &r.Completed, &r.Skipped, &r.Seeks, &r.CoverJSON); err != nil {
 			return fmt.Errorf("scan play: %w", err)
 		}
 		r.StartedAt, r.EndedAt = time.UnixMilli(started), time.UnixMilli(ended)
@@ -223,19 +225,20 @@ func (s *Store) query(ctx context.Context, fn func(Row) error, q string, args ..
 	return rs.Err()
 }
 
-// Top is one ranked entry: a track (Name + Artists) or an artist (Name only).
+// Top is one ranked entry: a track (Name + Artists, with cover) or an artist (Name only).
 type Top struct {
-	Name, Artists string
-	Plays         int
-	ListenedMs    int64
+	URI, Name, Artists string
+	Plays              int
+	ListenedMs         int64
+	CoverJSON          string // "[]" for artists
 }
 
 // TopTracks and TopArtists rank completed plays started at or after since.
 func (s *Store) TopTracks(ctx context.Context, since time.Time, limit int) ([]Top, error) {
 	return s.top(ctx, `
-		SELECT t.name,
+		SELECT t.uri, t.name,
 		       coalesce((SELECT group_concat(json_extract(value, '$.name'), ', ') FROM json_each(t.creators_json)), ''),
-		       count(*), sum(p.listened_ms)
+		       count(*), sum(p.listened_ms), t.cover_json
 		FROM plays p JOIN tracks t ON t.uri = p.track_uri
 		WHERE p.completed AND p.started_at >= ?
 		GROUP BY t.uri ORDER BY count(*) DESC, sum(p.listened_ms) DESC LIMIT ?`, since, limit)
@@ -243,7 +246,7 @@ func (s *Store) TopTracks(ctx context.Context, since time.Time, limit int) ([]To
 
 func (s *Store) TopArtists(ctx context.Context, since time.Time, limit int) ([]Top, error) {
 	return s.top(ctx, `
-		SELECT json_extract(c.value, '$.name'), '', count(*), sum(p.listened_ms)
+		SELECT json_extract(c.value, '$.uri'), json_extract(c.value, '$.name'), '', count(*), sum(p.listened_ms), '[]'
 		FROM plays p JOIN tracks t ON t.uri = p.track_uri, json_each(t.creators_json) c
 		WHERE p.completed AND p.started_at >= ?
 		GROUP BY json_extract(c.value, '$.uri') ORDER BY count(*) DESC, sum(p.listened_ms) DESC LIMIT ?`, since, limit)
@@ -258,12 +261,68 @@ func (s *Store) top(ctx context.Context, q string, since time.Time, limit int) (
 	var out []Top
 	for rs.Next() {
 		var t Top
-		if err := rs.Scan(&t.Name, &t.Artists, &t.Plays, &t.ListenedMs); err != nil {
+		if err := rs.Scan(&t.URI, &t.Name, &t.Artists, &t.Plays, &t.ListenedMs, &t.CoverJSON); err != nil {
 			return nil, fmt.Errorf("scan top: %w", err)
 		}
 		out = append(out, t)
 	}
 	return out, rs.Err()
+}
+
+// Overview is the listening in a range of days, bucketed in a time zone.
+type Overview struct {
+	ListenedMs int64          `json:"listened_ms"` // every play, counted or not
+	Plays      int            `json:"plays"`       // counted plays (≥ 30 s or ≥ 50 %)
+	Skipped    int            `json:"skipped"`
+	Sources    map[string]int `json:"sources"` // counted plays by source; "" = unknown
+	Daily      []Day          `json:"daily"`   // oldest first, empty days included
+	Heatmap    [7][24]int64   `json:"heatmap"` // listened ms by weekday (Monday first) and hour
+}
+
+type Day struct {
+	Date       string `json:"date"` // YYYY-MM-DD in the requested zone
+	ListenedMs int64  `json:"listened_ms"`
+}
+
+// Overview covers the last days calendar days in loc, today included. A play counts in the
+// day and hour it started. shortcut: a play crossing midnight or an hour lands in its start
+// bucket; split by time if long sessions make the heatmap look wrong.
+func (s *Store) Overview(ctx context.Context, days int, now time.Time, loc *time.Location) (Overview, error) {
+	now = now.In(loc)
+	first := time.Date(now.Year(), now.Month(), now.Day()-(days-1), 0, 0, 0, 0, loc)
+	o := Overview{Sources: map[string]int{}}
+	index := map[string]int{}
+	for d := first; !d.After(now); d = d.AddDate(0, 0, 1) {
+		index[d.Format(time.DateOnly)] = len(o.Daily)
+		o.Daily = append(o.Daily, Day{Date: d.Format(time.DateOnly)})
+	}
+	rs, err := s.db.QueryContext(ctx, `
+		SELECT started_at, listened_ms, completed, skipped, source FROM plays
+		WHERE started_at >= ? AND started_at <= ?`, first.UnixMilli(), now.UnixMilli())
+	if err != nil {
+		return o, fmt.Errorf("query overview: %w", err)
+	}
+	defer func() { _ = rs.Close() }()
+	for rs.Next() {
+		var started, ms int64
+		var completed, skipped bool
+		var source string
+		if err := rs.Scan(&started, &ms, &completed, &skipped, &source); err != nil {
+			return o, fmt.Errorf("scan overview: %w", err)
+		}
+		t := time.UnixMilli(started).In(loc)
+		o.ListenedMs += ms
+		if completed {
+			o.Plays++
+			o.Sources[source]++
+		}
+		if skipped {
+			o.Skipped++
+		}
+		o.Daily[index[t.Format(time.DateOnly)]].ListenedMs += ms
+		o.Heatmap[(int(t.Weekday())+6)%7][t.Hour()] += ms
+	}
+	return o, rs.Err()
 }
 
 // Purge deletes all listening history (plays and tracks) and vacuums the file so the

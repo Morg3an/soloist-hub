@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -683,6 +684,50 @@ func TestTLSOnly13(t *testing.T) {
 		if c != nil {
 			_, _ = io.WriteString(c, "")
 			_ = c.Close()
+		}
+	}
+}
+
+func TestStatusAndStats(t *testing.T) {
+	e := newEnv(t)
+	log := filepath.Join(t.TempDir(), "soloist-hashes.log")
+	if err := os.WriteFile(log, []byte("2026-12-14 2.0.0.26+1797228068 abc soloist\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.s.cfg.Version, e.s.cfg.HashesLog = "abc123", log
+	e.s.cfg.Upstream = func() upstream.Stats { return upstream.Stats{Connects: 2, Events: 9} }
+	tok := bearer(e.token(auth.Read))
+
+	var st struct {
+		Hub      struct{ Version string }
+		Upstream upstream.Stats
+		Soloist  struct {
+			Version   string
+			ExpiresAt time.Time `json:"expires_at"`
+		}
+	}
+	w := e.do(call{method: "GET", path: "/api/v1/status", hdr: tok})
+	expect(t, w, http.StatusOK)
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.Hub.Version != "abc123" || st.Upstream.Events != 9 ||
+		st.Soloist.Version != "2.0.0.26" || !st.Soloist.ExpiresAt.Equal(time.Unix(1797228068, 0).Add(90*24*time.Hour)) {
+		t.Fatalf("status %s (%v)", w.Body, err)
+	}
+
+	it := upstream.Entity{URI: "spotify:track:6rqhFgbbKwnb9MLmUQDhG6", EntityType: "track"}
+	it.Decorations.Identity.Name = "Song"
+	it.Decorations.VisualIdentity.Cover = []upstream.Image{{URL: "https://i.scdn.co/image/x", Size: "small"}}
+	at := e.clock.Now().Add(-time.Hour)
+	if err := e.db.SavePlay(context.Background(), store.Play{Item: it, StartedAt: at, EndedAt: at.Add(time.Minute), ListenedMs: 60_000, Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/api/v1/stats/overview?days=7":   `"plays":1`,
+		"/api/v1/history":                 `"cover":[{"url":"https://i.scdn.co/image/x","size":"small"}]`,
+		"/api/v1/stats/top-tracks":        `"uri":"spotify:track:6rqhFgbbKwnb9MLmUQDhG6"`,
+		"/api/v1/stats/overview?days=367": `"error"`,
+	} {
+		if w := e.do(call{method: "GET", path: path, hdr: tok}); !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s: %s, want %s", path, w.Body, want)
 		}
 	}
 }

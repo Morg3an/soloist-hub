@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"soloist-hub/internal/auth"
+	"soloist-hub/internal/health"
 	"soloist-hub/internal/store"
 )
 
@@ -21,13 +23,45 @@ func (s *Server) health(q *req) {
 // internal/health in M6.
 func (s *Server) status(q *req) {
 	snap := s.state.Snapshot()
-	q.json(http.StatusOK, map[string]any{
+	out := map[string]any{
 		"upstream_connected": snap.Connected,
 		"logged_in":          snap.LoggedIn,
 		"events_dropped":     s.bus.Dropped(),
 		"events_blocked":     s.bus.Blocked(), // times the logger made upstream wait
 		"max_volume":         s.cfg.MaxVolume,
-	})
+		"hub":                map[string]any{"version": s.cfg.Version, "started_at": s.started},
+	}
+	if s.cfg.Upstream != nil {
+		out["upstream"] = s.cfg.Upstream()
+	}
+	if b, ok := health.SoloistBuild(s.cfg.HashesLog); ok {
+		out["soloist"] = b
+	}
+	q.json(http.StatusOK, out)
+}
+
+// overview: totals, minutes per day and the weekday × hour heatmap for the last days days,
+// in the hub's time zone (the dashboard runs on the same machine or the same home).
+func (s *Server) overview(q *req) {
+	days, ok := intParam(q, "days", 30, 1, 366)
+	if !ok {
+		return
+	}
+	o, err := s.db.Overview(q.r.Context(), days, q.now, time.Local)
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	q.json(http.StatusOK, o)
+}
+
+// cover passes the stored cover list through; the dashboard picks a size and only loads
+// i.scdn.co URLs (the CSP allows no other image host either).
+func cover(raw string) json.RawMessage {
+	if !json.Valid([]byte(raw)) {
+		return json.RawMessage("[]")
+	}
+	return json.RawMessage(raw)
 }
 
 func (s *Server) getState(q *req) { q.json(http.StatusOK, s.state.Snapshot()) }
@@ -69,22 +103,23 @@ func (s *Server) history(q *req) {
 		return
 	}
 	type play struct {
-		StartedAt  time.Time `json:"started_at"`
-		EndedAt    time.Time `json:"ended_at"`
-		URI        string    `json:"uri"`
-		Name       string    `json:"name"`
-		Artists    string    `json:"artists"`
-		Album      string    `json:"album"`
-		Source     string    `json:"source"`
-		ContextURI string    `json:"context_uri"`
-		ListenedMs int64     `json:"listened_ms"`
-		Completed  bool      `json:"completed"`
-		Skipped    bool      `json:"skipped"`
-		Seeks      int       `json:"seeks"`
+		StartedAt  time.Time       `json:"started_at"`
+		EndedAt    time.Time       `json:"ended_at"`
+		URI        string          `json:"uri"`
+		Name       string          `json:"name"`
+		Artists    string          `json:"artists"`
+		Album      string          `json:"album"`
+		Source     string          `json:"source"`
+		ContextURI string          `json:"context_uri"`
+		ListenedMs int64           `json:"listened_ms"`
+		Completed  bool            `json:"completed"`
+		Skipped    bool            `json:"skipped"`
+		Seeks      int             `json:"seeks"`
+		Cover      json.RawMessage `json:"cover"`
 	}
 	out := make([]play, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, play{r.StartedAt, r.EndedAt, r.URI, r.Name, r.Artists, r.Album, r.Source, r.ContextURI, r.ListenedMs, r.Completed, r.Skipped, r.Seeks})
+		out = append(out, play{r.StartedAt, r.EndedAt, r.URI, r.Name, r.Artists, r.Album, r.Source, r.ContextURI, r.ListenedMs, r.Completed, r.Skipped, r.Seeks, cover(r.CoverJSON)})
 	}
 	q.json(http.StatusOK, out)
 }
@@ -107,14 +142,16 @@ func (s *Server) top(q *req, fn func(context.Context, time.Time, int) ([]store.T
 		return
 	}
 	type top struct {
-		Name       string `json:"name"`
-		Artists    string `json:"artists,omitempty"`
-		Plays      int    `json:"plays"`
-		ListenedMs int64  `json:"listened_ms"`
+		URI        string          `json:"uri"`
+		Name       string          `json:"name"`
+		Artists    string          `json:"artists,omitempty"`
+		Plays      int             `json:"plays"`
+		ListenedMs int64           `json:"listened_ms"`
+		Cover      json.RawMessage `json:"cover"`
 	}
 	out := make([]top, 0, len(tops))
 	for _, t := range tops {
-		out = append(out, top(t))
+		out = append(out, top{t.URI, t.Name, t.Artists, t.Plays, t.ListenedMs, cover(t.CoverJSON)})
 	}
 	q.json(http.StatusOK, out)
 }
