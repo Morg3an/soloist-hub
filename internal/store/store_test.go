@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,8 +60,8 @@ func TestOpenPermissionsAndMigrateTwice(t *testing.T) {
 	}
 	var v int
 	_ = s2.db.QueryRow("PRAGMA user_version").Scan(&v)
-	if v != 1 {
-		t.Fatalf("user_version %d, want 1", v)
+	if names, _ := fs.Glob(migrations, "migrations/*.sql"); v != len(names) {
+		t.Fatalf("user_version %d, want %d", v, len(names))
 	}
 	_, _ = s2.db.Exec("PRAGMA user_version = 99")
 	_ = s2.Close()

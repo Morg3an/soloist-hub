@@ -1,0 +1,146 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestTokens(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	id, err := s.CreateToken(ctx, "phone", []byte("h1"), []string{"read", "control"}, time.Time{}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateToken(ctx, "dup", []byte("h1"), []string{"read"}, time.Time{}, t0); err == nil {
+		t.Fatal("duplicate hash accepted")
+	}
+	expID, _ := s.CreateToken(ctx, "short", []byte("h2"), []string{"read"}, t0.Add(time.Hour), t0)
+
+	tok, err := s.ValidToken(ctx, []byte("h1"), t0.Add(time.Minute+time.Second))
+	if err != nil || tok.ID != id || tok.Name != "phone" || len(tok.Scopes) != 2 || tok.LastUsedAt.IsZero() {
+		t.Fatalf("ValidToken = %+v, %v", tok, err)
+	}
+	if _, err := s.ValidToken(ctx, []byte("nope"), t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown hash: %v", err)
+	}
+	if _, err := s.ValidToken(ctx, []byte("h2"), t0.Add(time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired token accepted: %v", err)
+	}
+	if _, err := s.ValidToken(ctx, []byte("h2"), t0.Add(time.Hour-time.Millisecond)); err != nil {
+		t.Fatalf("token 1 ms before expiry rejected: %v", err)
+	}
+
+	// A session opened with the token dies with it.
+	if _, err := s.CreateSession(ctx, []byte("s1"), Session{TokenID: id, Name: "phone", Scopes: tok.Scopes, CSRFHash: []byte("c"), ExpiresAt: t0.Add(24 * time.Hour)}, "ua", "10.0.0.2", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeToken(ctx, id, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeToken(ctx, id, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("double revoke: %v", err)
+	}
+	if _, err := s.ValidToken(ctx, []byte("h1"), t0); !errors.Is(err, ErrNotFound) {
+		t.Fatal("revoked token still valid")
+	}
+	if _, err := s.ValidSession(ctx, []byte("s1"), time.Hour, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatal("session survived token revocation")
+	}
+	list, err := s.Tokens(ctx)
+	if err != nil || len(list) != 2 || list[0].ID != expID || list[1].RevokedAt.IsZero() {
+		t.Fatalf("Tokens = %+v, %v", list, err)
+	}
+}
+
+func TestSessionsAndPairing(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if err := s.CreatePairingCode(ctx, []byte("p"), []string{"read", "control"}, t0.Add(5*time.Minute), t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UsePairingCode(ctx, []byte("p"), t0.Add(5*time.Minute)); !errors.Is(err, ErrNotFound) {
+		t.Fatal("expired pairing code accepted")
+	}
+	scopes, err := s.UsePairingCode(ctx, []byte("p"), t0.Add(time.Minute))
+	if err != nil || len(scopes) != 2 {
+		t.Fatalf("UsePairingCode = %v, %v", scopes, err)
+	}
+	if _, err := s.UsePairingCode(ctx, []byte("p"), t0.Add(time.Minute)); !errors.Is(err, ErrNotFound) {
+		t.Fatal("pairing code used twice")
+	}
+
+	id, err := s.CreateSession(ctx, []byte("s"), Session{Name: "paired", Scopes: scopes, CSRFHash: []byte("c"), ExpiresAt: t0.Add(7 * 24 * time.Hour)}, "", "", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle := 12 * time.Hour
+	if sess, err := s.ValidSession(ctx, []byte("s"), idle, t0.Add(idle-time.Millisecond)); err != nil || sess.ID != id || sess.TokenID != 0 || string(sess.CSRFHash) != "c" {
+		t.Fatalf("ValidSession = %+v, %v", sess, err)
+	}
+	// That use refreshed last_seen_at, so the session lives another idle period…
+	if _, err := s.ValidSession(ctx, []byte("s"), idle, t0.Add(2*idle-time.Second)); err != nil {
+		t.Fatalf("session idle timer not refreshed: %v", err)
+	}
+	// …but never past its absolute expiry.
+	if _, err := s.ValidSession(ctx, []byte("s"), 30*24*time.Hour, t0.Add(7*24*time.Hour)); !errors.Is(err, ErrNotFound) {
+		t.Fatal("session outlived absolute expiry")
+	}
+	if _, err := s.ValidSession(ctx, []byte("s"), idle, t0.Add(4*idle)); !errors.Is(err, ErrNotFound) {
+		t.Fatal("idle session accepted")
+	}
+	if err := s.DeleteSession(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+
+	// PruneAuth removes only what is past its absolute expiry.
+	if _, err := s.CreateSession(ctx, []byte("s2"), Session{Name: "old", Scopes: scopes, CSRFHash: []byte("c"), ExpiresAt: t0.Add(time.Hour)}, "", "", t0); err != nil {
+		t.Fatal(err)
+	}
+	rows := func() (n int) {
+		if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sessions) + (SELECT count(*) FROM pairing_codes)`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		at   time.Duration
+		want int
+	}{{time.Minute, 2}, {5 * time.Minute, 1}, {time.Hour, 0}} {
+		if err := s.PruneAuth(ctx, t0.Add(tc.at)); err != nil {
+			t.Fatal(err)
+		}
+		if got := rows(); got != tc.want {
+			t.Errorf("after PruneAuth at +%v: %d rows, want %d", tc.at, got, tc.want)
+		}
+	}
+}
+
+func TestAuditAppendOnly(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	now := time.Now()
+	for _, e := range []AuditEntry{
+		{At: now.Add(-100 * 24 * time.Hour), Actor: "old", ActorKind: "cli", Action: "token create", Result: "ok"},
+		{At: now, Actor: "phone", ActorKind: "token", Action: "POST /api/v1/commands", Target: "pause", Args: map[string]any{"volume": 3}, Result: "confirmed", IP: "10.0.0.2"},
+	} {
+		if err := s.Audit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log, err := s.AuditLog(ctx, 10)
+	if err != nil || len(log) != 2 || log[0].Target != "pause" || log[0].Args["volume"] != float64(3) {
+		t.Fatalf("AuditLog = %+v, %v", log, err)
+	}
+	if _, err := s.db.Exec(`UPDATE audit_log SET result = 'ok'`); err == nil {
+		t.Fatal("audit_log row was updated")
+	}
+	if _, err := s.db.Exec(`DELETE FROM audit_log`); err == nil {
+		t.Fatal("recent audit_log rows were deleted")
+	}
+	if n, err := s.PruneAudit(ctx, now.Add(-90*24*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("PruneAudit = %d, %v", n, err)
+	}
+}
