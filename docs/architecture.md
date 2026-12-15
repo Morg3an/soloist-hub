@@ -128,7 +128,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | GET | `/api/v1/history` | `read` | paged plays |
 | GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists with `uri` and `cover` (tracks); `days` are calendar days in the hub's time zone, today included, like `stats/overview` |
 | GET | `/api/v1/stats/overview?days=` (1–366) | `read` | listened ms, counted plays, skips, plays by source, minutes per day and a weekday × hour heatmap, in the hub's time zone |
-| GET | `/api/v1/search?q=&type=` | `search` | Web API search proxy |
+| GET | `/api/v1/search?q=` | `search` | Spotify catalogue search with the connected account: `{tracks, albums, playlists, episodes}`, up to 5 each, each `{uri, name, artists?, album?, owner?, explicit?, duration_ms?, image?}`. 400 bad `q` (1–250 characters, no control characters); 503 Spotify not set up, not connected, or rate-limiting the hub (with `Retry-After`); 502 other Spotify errors. `q` is audited |
 | POST | `/api/v1/intent` | `control` | `{ "text": "play lofi beats" }` |
 | POST | `/api/v1/session` | — | `{"token"}` or `{"code", "name"?}` → session cookie + `csrf_token` |
 | DELETE | `/api/v1/session` | any | log out |
@@ -170,7 +170,7 @@ Why **SSE** for the dashboard instead of WebSocket: one-way fits the event strea
 - Sign-in: an admin on loopback clicks Connect (Settings) → `POST /admin/spotify/login` makes a verifier and state, kept in memory only (one sign-in at a time, 10 min) → Spotify's consent page → `GET /oauth/callback` checks state (constant time, single use), POSTs the code with the verifier to the token endpoint, stores the refresh token sealed (AES-256-GCM, random nonce, kv key as additional data) and keeps the access token in memory. Refreshes are serialised (Spotify may rotate the refresh token; a rotated one replaces the old). `invalid_grant` on refresh (access removed in the Spotify account) deletes the stored token: Settings shows Connect again.
 - Without `SPOTIFY_APP_CLIENT_ID` and the `webapi-key` credential, or with bad ones (logged), Spotify is off and the rest of the hub runs.
 - Uses: search (tracks, albums, playlists, episodes), richer metadata, playlist reads. Result URIs feed `play` / `add_to_queue` on Soloist.
-- Respect `Retry-After`; cache search results briefly (60 s).
+- Search (`webapi.Search`): `type=track,album,playlist,episode`, `limit=5` (Spotify's maximum is 10 since February 2026), no `market`: with a user token Spotify uses the account's country anyway. Results are cut down to playable URIs (`spotify:<kind>:<22 base62>`; null and taken-down entries dropped) and images from `i.scdn.co` only, the one image host the CSP allows (playlist mosaics on other hosts come without an image). Answers are cached 60 s by lower-case query; a 429 stops all searches for `Retry-After` seconds (30 s if missing, at most 24 h); a 401 refreshes the access token and retries once.
 
 ### 3.8 Intent parser (`internal/intent`)
 Deterministic grammar first (no LLM required):

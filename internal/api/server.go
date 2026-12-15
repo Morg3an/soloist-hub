@@ -81,6 +81,7 @@ type Server struct {
 	lockout               *ratelimit.Lockout // failed credentials per IP
 	login, public, audit  *ratelimit.Limiter // per IP
 	read, control, volume *ratelimit.Limiter // per identity
+	searches              *ratelimit.Limiter // per identity; each miss is a Spotify request
 
 	sseMu sync.Mutex
 	sse   map[string]int
@@ -101,6 +102,7 @@ func New(cfg Config, db *store.Store, st *state.State, b *bus.Bus[upstream.Event
 		read:           ratelimit.New(c, 120, 20),
 		control:        ratelimit.New(c, 30, 5),
 		volume:         ratelimit.New(c, 60, 10),
+		searches:       ratelimit.New(c, 20, 5),
 		sse:            map[string]int{},
 	}
 	for _, h := range cfg.Hosts {
@@ -240,6 +242,7 @@ var routes = []route{
 	{"GET /api/v1/stats/top-tracks", auth.Read, readLimit, (*Server).topTracks},
 	{"GET /api/v1/stats/top-artists", auth.Read, readLimit, (*Server).topArtists},
 	{"GET /api/v1/stats/overview", auth.Read, readLimit, (*Server).overview},
+	{"GET /api/v1/search", auth.Search, func(s *Server) *ratelimit.Limiter { return s.searches }, (*Server).search},
 	{"POST /api/v1/session", public, func(s *Server) *ratelimit.Limiter { return s.login }, (*Server).createSession},
 	{"DELETE /api/v1/session", auth.Read, readLimit, (*Server).deleteSession},
 	// Admin reads use the read class: one Access page load is three of them, and the control

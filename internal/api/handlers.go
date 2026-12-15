@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"soloist-hub/internal/auth"
 	"soloist-hub/internal/health"
@@ -503,5 +505,34 @@ func (s *Server) spotifyCallback(q *req) {
 	default:
 		q.status = http.StatusSeeOther
 		http.Redirect(q.w, q.r, "/#/settings", http.StatusSeeOther)
+	}
+}
+
+// search looks q up in the Spotify catalogue with the connected account (docs/architecture.md
+// §3.7). The text is audited: it isn't a secret, and it says what a key was used for.
+func (s *Server) search(q *req) {
+	text := strings.TrimSpace(q.r.URL.Query().Get("q"))
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > 250 || strings.ContainsFunc(text, unicode.IsControl) {
+		q.fail(http.StatusBadRequest, "q: 1 to 250 characters of text")
+		return
+	}
+	q.target, q.args = "spotify", map[string]any{"q": text}
+	if s.cfg.Spotify == nil {
+		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
+		return
+	}
+	r, err := s.cfg.Spotify.Search(q.r.Context(), text, q.now)
+	var slow *webapi.SlowDown
+	switch {
+	case errors.Is(err, webapi.ErrNotConnected):
+		q.fail(http.StatusServiceUnavailable, "no Spotify account is connected; an admin connects one in Settings")
+	case errors.As(err, &slow):
+		q.w.Header().Set("Retry-After", strconv.Itoa(int(slow.Wait.Seconds()+0.999)))
+		q.fail(http.StatusServiceUnavailable, "Spotify asked the hub to slow down; try again later")
+	case err != nil:
+		s.log.Error("spotify search failed", "err", err, "request_id", q.rid)
+		q.fail(http.StatusBadGateway, "spotify search failed")
+	default:
+		q.json(http.StatusOK, r)
 	}
 }

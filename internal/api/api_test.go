@@ -184,6 +184,8 @@ func probe(rt route) call {
 		c.body = `{"scopes":"read"}`
 	case "POST /api/v1/session":
 		c.body = `{"token":"shub_wrong"}`
+	case "GET /api/v1/search":
+		c.path += "?q=x"
 	}
 	return c
 }
@@ -200,7 +202,11 @@ func TestEveryRoute(t *testing.T) {
 			if rt.scope != public {
 				expect(t, e.do(c), http.StatusUnauthorized)
 
-				c.hdr = bearer(e.token(auth.Search)) // a scope no route here needs
+				wrong := auth.Search // a scope only the search route needs
+				if rt.scope == auth.Search {
+					wrong = auth.Read
+				}
+				c.hdr = bearer(e.token(wrong))
 				w := e.do(c)
 				expect(t, w, http.StatusForbidden)
 				if !strings.Contains(w.Body.String(), "scope") {
@@ -872,5 +878,66 @@ func TestSpotifySignIn(t *testing.T) {
 	expect(t, e.do(call{method: "DELETE", path: "/api/v1/admin/spotify", hdr: bearer(admin)}), http.StatusNoContent)
 	if connected() {
 		t.Fatal("still connected after disconnect")
+	}
+}
+
+func TestSearch(t *testing.T) {
+	e := newEnv(t)
+	tok := e.token(auth.Search)
+	get := func(q string) *httptest.ResponseRecorder {
+		e.clock.add(3 * time.Second) // the search class refills one request per 3 s
+		return e.do(call{method: "GET", path: "/api/v1/search?q=" + url.QueryEscape(q), hdr: bearer(tok)})
+	}
+	expect(t, get("x"), http.StatusServiceUnavailable) // Spotify not set up
+	for _, bad := range []string{"", "   ", strings.Repeat("é", 251), "a\x00b", "line\nbreak"} {
+		expect(t, get(bad), http.StatusBadRequest)
+	}
+
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"access_token":"at","refresh_token":"rt","expires_in":3600}`)
+	}))
+	t.Cleanup(tokens.Close)
+	slow := false
+	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if slow {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = io.WriteString(w, `{"tracks":{"items":[{"uri":"spotify:track:0123456789abcdefghijkl","name":"Song","explicit":true}]}}`)
+	}))
+	t.Cleanup(search.Close)
+	sp, err := webapi.New("0123456789abcdef0123456789abcdef", "https://127.0.0.1:8443/oauth/callback", make([]byte, 32), e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.TokenURL, sp.SearchURL = tokens.URL, search.URL
+	e.s.cfg.Spotify = sp
+	w := get("x")
+	expect(t, w, http.StatusServiceUnavailable)
+	if !strings.Contains(w.Body.String(), "Settings") {
+		t.Fatalf("not connected: %s", w.Body)
+	}
+
+	u, _ := url.Parse(sp.Begin(e.clock.Now()))
+	if err := sp.Finish(context.Background(), u.Query().Get("state"), "c", e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w = get("  lofi beats ")
+	expect(t, w, http.StatusOK)
+	var r webapi.Results
+	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil || len(r.Tracks) != 1 || !r.Tracks[0].Explicit || r.Albums == nil {
+		t.Fatalf("results %s", w.Body)
+	}
+	log, _ := e.db.AuditLog(context.Background(), 10, false)
+	if log[0].Action != "GET /api/v1/search" || log[0].Args["q"] != "lofi beats" {
+		t.Fatalf("audit %+v", log[0])
+	}
+
+	slow = true
+	w = get("something new")
+	expect(t, w, http.StatusServiceUnavailable)
+	if w.Header().Get("Retry-After") != "30" {
+		t.Fatalf("Retry-After %q", w.Header().Get("Retry-After"))
 	}
 }

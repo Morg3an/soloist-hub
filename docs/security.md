@@ -50,7 +50,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 - Fields: scopes, optional expiry, `last_used_at`, revocation.
 
 ### Scopes
-`read` · `control` · `volume` · `search` · `admin`. Default for new tokens: `read`.
+`read` · `control` · `volume` · `search` · `admin`. Default for new tokens: `read`. The Access page ticks `read`, `control`, `volume` and `search` for a new pairing code or key. `search` uses the hub's connected Spotify account; scopes never grow on existing keys, so a device paired before M5 is paired again to get it.
 
 ### Sessions (dashboard)
 - `POST /api/v1/session` with a token or a short-lived **pairing code** (8 chars `XXXX-XXXX`, Crockford base32 = 40 bits, 5-minute TTL, single use and consumed atomically, printed by `soloist-hub pair [-scopes …]` or made on the dashboard's Access page by an admin on loopback). The Access page also shows it as a QR code of `https://<LAN address>:<port>/#/pair/<code>`: the code sits after `#`, so it never reaches a server, but it stays in that phone's browser history; it works once and for 5 minutes, and the pairing screen removes it from the address bar. Failed attempts feed the per-IP lockout, so guessing is hopeless within the TTL. A used code creates a token named `<name> (paired)` whose secret is never shown and which expires with the session, so `token list` shows every paired device and `token revoke` ends its session.
@@ -73,7 +73,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 | Auth attempts per IP | `POST /session` 5 / min; any bad credential counts toward a lockout: after 5 / min the IP is locked 1 min, doubling per repeat up to 1 h |
 | `control` commands per identity | 30 / min, burst 5 (admin writes use the same class; admin reads use the read class) |
 | `set_volume` | 60 / min (sliders), burst 10, raise by at most 20 per call unless `admin` |
-| `search` / `intent` (M5) | 20 / min |
+| `search` / `intent` (M5) per identity | 20 / min, burst 5 |
 | `GET /oauth/callback` per IP | the auth-attempt class: 5 / min, burst 5 |
 | Reads (`state`, `queue`, `history`, `stats`, `status`, SSE connect) per identity | 120 / min, burst 20 |
 | `health` per IP | 60 / min |
