@@ -12,3 +12,9 @@ id = "soloist-hub-token"
 description = "soloist-hub bearer token (shub_ + 32 bytes base64url)"
 regex = '''shub_[A-Za-z0-9_-]{43}'''
 keywords = ["shub_"]
+
+[[rules]]
+id = "soloist-hub-session"
+description = "soloist-hub session cookie (shs_ + 32 bytes base64url)"
+regex = '''shs_[A-Za-z0-9_-]{43}'''
+keywords = ["shs_"]
