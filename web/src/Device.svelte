@@ -55,6 +55,7 @@
       {/if}
     </dl>
     <button class="stop" disabled={!snap?.is_active} onclick={stopHere}>Stop playing here</button>
+    <p class="muted hint">Needs an admin sign-in on this computer.</p>
   </section>
 
   <section class="card">
@@ -148,6 +149,11 @@
     color: var(--fg-0);
     font-weight: 600;
     cursor: pointer;
+  }
+  .hint {
+    margin: 8px 0 0;
+    font-size: 12px;
+    text-align: center;
   }
   .stop:disabled {
     opacity: 0.5;

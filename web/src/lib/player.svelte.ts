@@ -64,10 +64,16 @@ export function setVolume(want: number): void {
   }, 150);
 }
 
-// Keyboard (docs/ui.md §6), on every view. Inputs and buttons keep their own keys.
+// Keyboard (docs/ui.md §6), on every view. Inputs, buttons, links and fold-outs keep their own keys.
 export function onKey(e: KeyboardEvent): void {
   const t = e.target as HTMLElement;
-  if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, textarea, select, button, a")) return;
+  if (
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    t.closest("input, textarea, select, button, a, summary")
+  )
+    return;
   if (!ready() || player.busy) return;
   const snap = live.snap;
   const step = snap?.available_actions?.seek_forward?.step_ms ?? 15_000;

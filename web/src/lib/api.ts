@@ -55,10 +55,6 @@ export async function signOut(): Promise<void> {
   }
 }
 
-export function forget(): void {
-  localStorage.removeItem(CSRF_KEY);
-}
-
 // What a person should read for a failed request; no server detail beyond the status.
 export function explain(e: unknown): string {
   if (!(e instanceof ApiError)) return "The hub isn't reachable.";
