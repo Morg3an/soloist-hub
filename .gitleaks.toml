@@ -18,3 +18,10 @@ id = "soloist-hub-session"
 description = "soloist-hub session cookie (shs_ + 32 bytes base64url)"
 regex = '''shs_[A-Za-z0-9_-]{43}'''
 keywords = ["shs_"]
+
+# The made-up Spotify client ID the Go tests use (hex digits in order). It sits next to
+# "credential" and "key", which trips generic-api-key; it was never a real ID.
+[[allowlists]]
+description = "fake Spotify client ID in tests"
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef0123456789abcdef$''']
