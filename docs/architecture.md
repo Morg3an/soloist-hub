@@ -159,8 +159,10 @@ Arguments (`args`): `play` optional `uri` (track/album/playlist/episode), `seek`
 Why **SSE** for the dashboard instead of WebSocket: one-way fits the event stream, works over plain HTTP/2, reconnects automatically, and is authenticated by the same `HttpOnly` session cookie. Commands go over normal `POST` with CSRF tokens.
 
 ### 3.7 Web API adapter (`internal/webapi`)
-- OAuth 2.0 Authorization Code **with PKCE**, redirect to `https://127.0.0.1:8443/oauth/callback`.
-- Refresh token encrypted at rest (AES-GCM, key from systemd credential or a 0600 key file).
+- OAuth 2.0 Authorization Code **with PKCE** (`code_challenge_method=S256`, no client secret), redirect to `https://127.0.0.1:8443/oauth/callback`, registered exactly in the Spotify app (Spotify refuses `localhost`; loopback needs an IP and a port). Written with the standard library (decided 2026-12-15): verifier, challenge, authorize URL, code exchange and refresh are a few `net/http` calls, tested against a fake token server.
+- Spotify app on the **Personal** tier (formerly development mode): the owner plus up to 5 allowlisted users, and the owner needs Premium. The hub signs in as the one account Soloist plays on.
+- Client ID: not a secret, but kept out of the repo. Developer copy in the gitignored `.env` at the repo root (`SPOTIFY_APP_CLIENT_ID`); the service, which can't see the repo (`ProtectHome=tmpfs`), gets it from a drop-in like the LAN one.
+- Refresh token encrypted at rest with AES-GCM in `kv`. Key: a user-scoped **systemd credential** (decided 2026-12-15), `systemd-creds encrypt --user`, handed to the hub with `LoadCredentialEncrypted=` and read from `$CREDENTIALS_DIRECTORY`. This machine has no usable TPM, so the credential is sealed with systemd's root-only host key: a copy of the hub's data directory (backup, old disk) can't decrypt the token. A program running as the user can still ask systemd to decrypt it, as it could read a key file. Reinstalling the OS loses the host key; then sign in to Spotify again.
 - Uses: search (tracks, albums, playlists, episodes), richer metadata, playlist reads. Result URIs feed `play` / `add_to_queue` on Soloist.
 - Respect `Retry-After`; cache search results briefly (60 s).
 

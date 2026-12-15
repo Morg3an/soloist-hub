@@ -138,7 +138,7 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 
 ## 7. Secrets handling
 - Soloist API key: stored by `soloist setup-api-key` at `~/.local/share/soloist/credentials/api_key` (Soloist writes it `0644`; `chmod 600` it — the `0700` data dir is what keeps other users out). Never as `-k` (visible in `ps`/`systemctl status`), never in shell history, never in git (`.env` is gitignored), never in logs/issue reports.
-- Web API (M5): client secret not needed (PKCE); refresh token encrypted in `kv`.
+- Web API (M5): client secret not needed (PKCE), never viewed or stored. Client ID in the gitignored `.env` (developer copy) and a unit drop-in (service), not in the repo. Refresh token AES-GCM-encrypted in `kv` with a key from a user-scoped systemd credential (`LoadCredentialEncrypted=`, sealed with the host key: no usable TPM here), so a copy of the data directory alone can't decrypt it; see `architecture.md` §3.7.
 - Hub signing/CA keys: `~/.local/share/soloist-hub/tls/` `0700`/`0600`.
 - `gitleaks` runs pre-commit and in CI.
 

@@ -33,7 +33,7 @@ Bun is the package manager and script runner for `web/`. Node isn't needed: the 
 | `github.com/coder/websocket` | Soloist upstream client (and nothing else) | Maintained successor of nhooyr/websocket, minimal idiomatic API, context-aware |
 | `modernc.org/sqlite` | listening history DB | cgo-free → static binary, easy Pi cross-compile |
 | `golang.org/x/time/rate` | token-bucket rate limiting (added M3, v0.16.0) | Go team maintained, no transitive deps; a hand-rolled bucket would need its own tests for refill maths |
-| `golang.org/x/oauth2` | Web API PKCE flow | Go team maintained, PKCE helpers built in |
+| `golang.org/x/oauth2` | Web API PKCE flow (not added: the standard library does it in a few `net/http` calls, decided 2026-12-15) | Go team maintained, PKCE helpers built in |
 | `github.com/BurntSushi/toml` | config file (not added: `serve` flags suffice so far) | stable, tiny |
 
 **Standard library covers the rest on purpose:** `net/http` (method+path routing), `crypto/tls` (TLS 1.3, mTLS), `crypto/x509` (private CA), `crypto/aes`+`cipher` (GCM for secrets at rest), `crypto/subtle`, `log/slog`, `embed`, `encoding/json`, `testing/synctest`.

@@ -114,7 +114,7 @@ Exit criteria
 **Goal:** "type what you want to hear".
 
 Deliverables
-- `internal/webapi`: PKCE login, encrypted refresh token, search, metadata
+- `internal/webapi`: PKCE login, encrypted refresh token, search, metadata. Decided 2026-12-15: standard library (no `golang.org/x/oauth2`), key from a user-scoped systemd credential, Spotify app on the Personal tier with redirect `https://127.0.0.1:8443/oauth/callback` (`architecture.md` §3.7)
 - `internal/intent`: deterministic grammar + tests
 - Endpoints `search`, `intent`; dashboard command bar (`/` or `Ctrl+K`)
 - Rate limiting + caching for Web API calls
