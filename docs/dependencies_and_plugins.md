@@ -56,7 +56,6 @@ go mod tidy && go mod verify
 | `typescript`, `svelte-check` | dev | types (TypeScript stays on 6.x: 7.x is the Go-native compiler without the JS API `svelte-check` uses) |
 | `@lucide/svelte` | dep | icons |
 | `@fontsource/figtree`, `@fontsource/jetbrains-mono` | dep | self-hosted fonts (no CDN) |
-| `uplot` | dep | charts (≈ 50 kB, canvas) |
 | `bits-ui` | dep | headless accessible primitives |
 | `qrcode` | dep | token QR on Access page |
 | `vitest`, `@testing-library/svelte`, `jsdom` | dev | unit tests |
@@ -69,7 +68,7 @@ Install (latest at time of adding, then locked):
 ```bash
 cd web
 bun add --exact svelte@latest @lucide/svelte@latest @fontsource/figtree@latest \
-         @fontsource/jetbrains-mono@latest uplot@latest bits-ui@latest qrcode@latest
+         @fontsource/jetbrains-mono@latest bits-ui@latest qrcode@latest
 bun add --dev --exact vite@latest @sveltejs/vite-plugin-svelte@latest typescript@latest svelte-check@latest \
             vitest@latest @testing-library/svelte@latest jsdom@latest @playwright/test@latest \
             eslint@latest eslint-plugin-svelte@latest typescript-eslint@latest \

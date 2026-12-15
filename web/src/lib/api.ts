@@ -1,4 +1,4 @@
-import type { Snapshot } from "./types";
+import type { Snapshot, Status } from "./types";
 
 // The CSRF token comes back once, at sign-in. It is kept in localStorage so other tabs and
 // reloads can send commands; it is useless without the HttpOnly session cookie (security.md §4).
@@ -30,7 +30,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const getState = () => call<Snapshot>("GET", "/state");
 
-export const getStatus = () => call<{ max_volume: number }>("GET", "/status");
+export const getStatus = () => call<Status>("GET", "/status");
+
+export const get = <T>(path: string) => call<T>("GET", path);
 
 export const command = (name: string, args?: Record<string, unknown>) =>
   call<unknown>("POST", "/commands", args ? { command: name, args } : { command: name });

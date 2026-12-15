@@ -1,9 +1,11 @@
+import type { Image } from "./cover";
+
 // The subset of GET /api/v1/state (internal/state.Snapshot) the dashboard reads.
 export interface Entity {
   uri: string;
   decorations: {
     identity: { name: string };
-    visual_identity: { cover: { url: string; size: string }[] | null };
+    visual_identity: { cover: Image[] | null };
     parent?: { entity: Entity };
     creators?: { entity: Entity }[];
     playback: { duration_ms: number; content_ratings: string[] | null };
@@ -20,12 +22,30 @@ export interface Snapshot {
   connected: boolean;
   logged_in: boolean;
   device_name: string;
+  is_active: boolean;
   status: "" | "idle" | "playing" | "paused" | "buffering";
   item: Entity;
   position: Position;
   volume: number;
   options: { shuffle: boolean; repeat: Repeat };
   available_actions: Record<string, { step_ms?: number }> | null;
+  queue: { previous: QueueEntry[] | null; upcoming: QueueEntry[] | null };
+}
+
+export interface QueueEntry {
+  uid: string;
+  source: "context" | "queue" | "autoplay" | "";
+  item: Entity;
+}
+
+// GET /api/v1/status
+export interface Status {
+  upstream_connected: boolean;
+  events_dropped: number;
+  max_volume: number;
+  hub: { version: string; started_at: string };
+  upstream?: { connects: number; events: number; unknown: number; invalid: number };
+  soloist?: { version: string; built_at: string; expires_at: string };
 }
 
 export type Repeat = "off" | "context" | "track";

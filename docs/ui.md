@@ -91,12 +91,12 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 
 ### 4.3 Stats (from the logger)
 - Range switch: Week / Month / Year.
-- Header tiles: Listened, Plays, Played to the end (%), Skipped (%).
+- Header tiles: Listened, Plays (counted: ≥ 30 s or ≥ 50 %), Skipped (%), Mostly from (top source). The logger has no "played to the end" flag, so the dashboard doesn't claim one.
 - Top tracks / artists / albums (cover grid, Spotify-shelf style, horizontal scroll).
 - Listening heatmap: day-of-week × hour (spotlight-amber scale).
 - "Listening per day" bars with the busiest day called out and a "Show as a table" toggle (screen readers, exact numbers); completion vs skip bar.
 - Date range picker; everything also downloadable as CSV.
-- Charts: uPlot (tiny, canvas) styled with tokens.
+- Charts: plain SVG and CSS grids styled with tokens (no chart library; no inline styles, so the CSP stays strict).
 
 ### 4.4 History
 - Infinite list of plays: time, cover, title, listened/duration, badges (skipped, completed, autoplay). Filter by date, artist, skipped.
