@@ -70,7 +70,7 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 ```
 
 ### Mobile (< 768 px)
-- Full-screen Now Playing (big cover, gradient, controls), bottom tab bar: Stage · Queue · Stats · More.
+- Full-screen Now Playing (big cover, gradient, controls), bottom tab bar: Stage · Queue · Library · Stats · History · Device (six tabs, about 60 px each at 360 px; admin pages are desktop-only).
 - Mini player pinned above tab bar on other tabs.
 - Swipe up on Now Playing → Queue.
 
@@ -119,10 +119,14 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 - Volume ceiling, quiet hours, play/skip thresholds, retention, theme (dark only v1; "dim stage" high-contrast variant), Web API connect/disconnect.
 
 ### 4.8 Command bar (M5)
-- Opens over any view: `/` (when not typing in a field) or `Ctrl+K` / `⌘K`; the Search item in the desktop sidebar; the search button in the phone top bar (the five tabs stay). A native modal `<dialog>`: focus stays inside, `Esc` or Close shuts it.
+- Opens over any view: `/` (when not typing in a field) or `Ctrl+K` / `⌘K`; the Search item in the desktop sidebar; the search button in the phone top bar. A native modal `<dialog>`: focus stays inside, `Esc` or Close shuts it.
 - Results appear 400 ms after typing stops (`/search`, at least 2 characters): Songs, Albums, Playlists, Podcast episodes, 5 each, with an E badge on explicit items. Each row: Play, Queue (songs only: Soloist queues tracks only), Open in Spotify. For "play album …" or "queue …" only the name is searched.
 - Enter sends the text to `/intent`: a command as typed, anything else as `play <text>` (the best match). The reply ("Playing Blue – Artist") is announced; "Not this one?" lists the alternatives with the same buttons.
 - Without the `search` scope or a connected Spotify account, typing says which, and commands still work. Nothing typed is kept in the browser.
+
+### 4.9 Library (M5)
+- The connected Spotify account's playlists (owned or followed) and saved albums, 50 of each at first, "Show more" for the next 50. Each row: Play, Open in Spotify. A filter box narrows what's loaded, without asking Spotify.
+- Needs the `search` scope and a connected account; otherwise the page says which. If the account was connected before Library existed, it says to connect Spotify again in Settings.
 
 ## 5. States & feedback
 | State | UI |

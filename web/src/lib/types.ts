@@ -85,3 +85,8 @@ export interface IntentReply {
   item?: SearchItem;
   alternatives?: SearchItem[];
 }
+// GET /library/playlists|albums: next is the following page's offset, absent on the last.
+export interface LibraryPage {
+  items: SearchItem[];
+  next?: number;
+}

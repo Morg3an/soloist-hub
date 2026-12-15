@@ -207,6 +207,7 @@ try {
   const views: [string, string][] = [
     ["stage", `document.querySelector("section.stage h1")`],
     ["queue", `document.querySelectorAll("ul.rows li").length >= 2`],
+    ["library", `document.body.textContent.includes("No Spotify account is connected")`],
     ["stats", `document.querySelectorAll(".tiles .card").length === 4`],
     ["history", `document.body.textContent.includes("No plays yet")`],
     [

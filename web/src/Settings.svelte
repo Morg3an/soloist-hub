@@ -44,7 +44,11 @@
         <code>docs/security.md</code> (Web API).
       </p>
     {:else if st.spotify.connected}
-      <p>Connected. Search and text commands use this account.</p>
+      <p>
+        Connected. Search, text commands and Library use this account. If Library asks for it,
+        Connect again: Spotify asks you to agree to what's new, nothing stops meanwhile.
+      </p>
+      <button disabled={busy} onclick={connect}>Connect again</button>
       <button onclick={disconnect}>Disconnect</button>
     {:else}
       <p class="muted">

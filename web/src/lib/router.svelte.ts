@@ -2,6 +2,7 @@
 export const VIEWS = [
   "stage",
   "queue",
+  "library",
   "stats",
   "history",
   "device",

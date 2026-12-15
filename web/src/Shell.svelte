@@ -3,6 +3,7 @@
     ChartColumn,
     Clock,
     KeyRound,
+    Library as LibraryIcon,
     ListMusic,
     LogOut,
     Search,
@@ -14,6 +15,7 @@
   import Settings from "./Settings.svelte";
   import Device from "./Device.svelte";
   import History from "./History.svelte";
+  import Library from "./Library.svelte";
   import { signOut } from "./lib/api";
   import { pickCover, stageTint } from "./lib/cover";
   import { live, stop } from "./lib/live.svelte";
@@ -30,6 +32,7 @@
   const NAV = [
     { view: "stage", label: "Stage", icon: Spotlight },
     { view: "queue", label: "Queue", icon: ListMusic },
+    { view: "library", label: "Library", icon: LibraryIcon },
     { view: "stats", label: "Stats", icon: ChartColumn },
     { view: "history", label: "History", icon: Clock },
     { view: "device", label: "Device", icon: Speaker },
@@ -165,6 +168,7 @@
 
   {#if route.view === "stage"}<Stage />
   {:else if route.view === "queue"}<Queue />
+  {:else if route.view === "library"}<Library />
   {:else if route.view === "stats"}<Stats />
   {:else if route.view === "history"}<History />
   {:else if route.view === "device"}<Device />
