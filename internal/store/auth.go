@@ -175,6 +175,13 @@ func (s *Store) CreateSession(ctx context.Context, hash []byte, sess Session, ua
 	return res.LastInsertId()
 }
 
+// sessionUsable is the one rule for a session that still works: within its absolute
+// lifetime, seen within the idle limit, and its token (if any) neither revoked nor expired.
+// Arguments: now, now − idle, now (Unix ms).
+const sessionUsable = `FROM sessions s LEFT JOIN tokens t ON t.id = s.token_id
+	WHERE s.expires_at > ? AND s.last_seen_at > ?
+	  AND (s.token_id IS NULL OR (t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)))`
+
 // ValidSession returns the session with this cookie hash if it is within its absolute
 // lifetime, was seen within idle, and its token (if any) is still valid. It records use
 // at most once a minute.
@@ -184,11 +191,8 @@ func (s *Store) ValidSession(ctx context.Context, hash []byte, idle time.Duratio
 	var scopes string
 	var exp, seen int64
 	n := now.UnixMilli()
-	err := s.db.QueryRowContext(ctx, `SELECT s.id, s.token_id, s.name, s.scopes, s.csrf_hash, s.expires_at, s.last_seen_at
-		FROM sessions s LEFT JOIN tokens t ON t.id = s.token_id
-		WHERE s.hash = ? AND s.expires_at > ? AND s.last_seen_at > ?
-		  AND (s.token_id IS NULL OR (t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)))`,
-		hash, n, n-idle.Milliseconds(), n).Scan(&sess.ID, &tokenID, &sess.Name, &scopes, &sess.CSRFHash, &exp, &seen)
+	err := s.db.QueryRowContext(ctx, `SELECT s.id, s.token_id, s.name, s.scopes, s.csrf_hash, s.expires_at, s.last_seen_at `+
+		sessionUsable+` AND s.hash = ?`, n, n-idle.Milliseconds(), n, hash).Scan(&sess.ID, &tokenID, &sess.Name, &scopes, &sess.CSRFHash, &exp, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -203,6 +207,35 @@ func (s *Store) ValidSession(ctx context.Context, hash []byte, idle time.Duratio
 		}
 	}
 	return sess, nil
+}
+
+// OpenSession is a session as the admin page lists it.
+type OpenSession struct {
+	ID, TokenID                      int64
+	Name, UA, IP                     string
+	CreatedAt, LastSeenAt, ExpiresAt time.Time
+}
+
+// Sessions lists the sessions ValidSession would still accept, most recently seen first.
+func (s *Store) Sessions(ctx context.Context, idle time.Duration, now time.Time) ([]OpenSession, error) {
+	n := now.UnixMilli()
+	rs, err := s.db.QueryContext(ctx, `SELECT s.id, coalesce(s.token_id, 0), s.name, s.ua, s.ip, s.created_at, s.last_seen_at, s.expires_at `+
+		sessionUsable+` ORDER BY s.last_seen_at DESC`, n, n-idle.Milliseconds(), n)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer func() { _ = rs.Close() }()
+	var out []OpenSession
+	for rs.Next() {
+		var o OpenSession
+		var created, seen, exp int64
+		if err := rs.Scan(&o.ID, &o.TokenID, &o.Name, &o.UA, &o.IP, &created, &seen, &exp); err != nil {
+			return nil, fmt.Errorf("scan session: %w", err)
+		}
+		o.CreatedAt, o.LastSeenAt, o.ExpiresAt = time.UnixMilli(created), time.UnixMilli(seen), time.UnixMilli(exp)
+		out = append(out, o)
+	}
+	return out, rs.Err()
 }
 
 // DeleteSession ends a session (logout).
@@ -261,6 +294,10 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
 	}
 	return out, rs.Err()
 }
+
+// AuditRetention is how long audit entries are kept; migration 0002's trigger refuses to
+// delete younger ones.
+const AuditRetention = 90 * 24 * time.Hour
 
 // PruneAudit deletes audit entries older than before (retention). The database refuses to
 // delete anything younger than 90 days.

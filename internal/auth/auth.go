@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -63,6 +64,9 @@ func Has(scopes []string, want string) bool {
 
 // Crockford base32 without I, L, O, U: easy to read aloud and type on a phone.
 const codeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// PairingTTL is how long a pairing code can be used.
+const PairingTTL = 5 * time.Minute
 
 // NewPairingCode returns an 8-character code formatted XXXX-XXXX (40 bits) and its hash.
 func NewPairingCode() (code string, hash []byte) {

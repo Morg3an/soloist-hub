@@ -63,7 +63,7 @@ docs/                       these documents
 - **Single connection**, reconnect with exponential backoff + jitter (250 ms → 30 s cap).
 - After every (re)connect: the first frame must be `auth_state` (anything else drops the connection). On every `auth_state` with `logged_in: true` send `get_state` and `get_queue` (limit 80) to resync, and send `get_queue` again after every `queue_changed` broadcast (it holds ≤ 10 entries; the reply, also `queue_changed`, is not answered again); while logged out these would only return an `error` event, so the hub waits for login. Never trust cached state across a reconnect: `state` resets on `Connected`/`Disconnected`.
 - Discovery: a configured `addr:port`, or `ws.addr`/`ws.port` re-read from the data dir before every dial (port 0 changes on restart). Only loopback IP literals are accepted, from either source.
-- Read limit 1 MiB per frame (oversized → reconnect). Typed decoding with required-field and range checks (status enum, volume 0–100, speed ≥ 0); unknown fields ignored. Unknown event types and invalid frames are counted (`Unknown()`, `Invalid()`) and skipped, not fatal.
+- Read limit 1 MiB per frame (oversized → reconnect). Typed decoding with required-field and range checks (status enum, volume 0–100, speed ≥ 0); unknown fields ignored. Unknown event types and invalid frames are counted (`Stats()`, shown in `/status`) and skipped, not fatal.
 - Wire format (official WebSocket API reference): client frames are `{"type":"command","command":…, <args>}`; failures come back as `{"type":"error","message":…}` to the sender only and never close the connection. `get_queue` `limit` 0 = all entries.
 - **Command correlation caveat:** Soloist's `command_result` carries only the command name (no request id) and means "dispatched", not "applied". The hub therefore:
   - serialises outbound control commands through one goroutine,
@@ -120,7 +120,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/health` | none | liveness only (no details) |
-| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown) |
+| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown); `you` (the caller's name, scopes and whether admin counts here, i.e. on loopback); `settings` (fixed rules shown read-only: volume step, play threshold, sign-in and audit retention, pairing code lifetime) |
 | GET | `/api/v1/state` | `read` | current snapshot |
 | GET | `/api/v1/queue?limit=` | `read` | queue (≤ 80) |
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |
@@ -135,6 +135,10 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until M6) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
 | DELETE | `/api/v1/admin/tokens/{id}` | `admin` | revoke (ends its sessions) |
 | GET | `/api/v1/admin/audit?limit=` | `admin` | newest audit entries |
+| POST | `/api/v1/admin/pairing-codes` | `admin` | `{"scopes"}` → a single-use code (5 min) and `urls`: the hub's non-loopback addresses with the code after `#/pair/`, for a QR code. The code is never audited, only its scopes |
+| GET | `/api/v1/admin/sessions` | `admin` | signed-in browsers that still work (name, browser, IP, last seen, `current`), by the same rule as sign-in |
+
+Admin reads use the `read` rate class (an Access page load is three of them); admin writes use `control`.
 | GET | `/`, `/assets/*`, other built files | — | the embedded dashboard (`web/dist`): public, Host-checked, `public` rate limit, **not audited**; `/assets/*` cached immutable, everything else `no-store`; no directory listings |
 
 **Command allowlist & scopes**

@@ -176,6 +176,8 @@ func probe(rt route) call {
 		c.body = `{"command":"pause"}`
 	case "POST /api/v1/admin/tokens":
 		c.body = `{"name":"x"}`
+	case "POST /api/v1/admin/pairing-codes":
+		c.body = `{"scopes":"read"}`
 	case "POST /api/v1/session":
 		c.body = `{"token":"shub_wrong"}`
 	}
@@ -739,6 +741,59 @@ func TestStatusAndStats(t *testing.T) {
 	} {
 		if w := e.do(call{method: "GET", path: path, hdr: tok}); !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s: %s, want %s", path, w.Body, want)
+		}
+	}
+}
+
+func TestAdminPairingCodesAndSessions(t *testing.T) {
+	e := newEnv(t)
+	e.pace = true
+	admin := e.token(auth.Admin)
+	expect(t, e.do(call{method: "POST", path: "/api/v1/admin/pairing-codes", body: `{}`, hdr: bearer(admin), from: lan}), http.StatusForbidden)
+	expect(t, e.do(call{method: "POST", path: "/api/v1/admin/pairing-codes", body: `{"scopes":"root"}`, hdr: bearer(admin)}), http.StatusBadRequest)
+
+	w := e.do(call{method: "POST", path: "/api/v1/admin/pairing-codes", body: `{"scopes":"control,read"}`, hdr: bearer(admin)})
+	expect(t, w, http.StatusCreated)
+	var pc struct {
+		Code   string
+		Scopes []string
+		URLs   []string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &pc); err != nil || len(pc.Code) != 9 {
+		t.Fatalf("pairing code %s (%v)", w.Body, err)
+	}
+	// Only the LAN name gets a link; loopback addresses mean nothing on a phone.
+	if len(pc.URLs) != 1 || pc.URLs[0] != "https://hub.lan:8443/#/pair/"+pc.Code {
+		t.Fatalf("urls %v", pc.URLs)
+	}
+	log, _ := e.db.AuditLog(context.Background(), 10)
+	if b, _ := json.Marshal(log); strings.Contains(string(b), pc.Code) || !strings.Contains(string(b), "control,read") {
+		t.Fatalf("audit log leaks the code or misses the scopes: %s", b)
+	}
+
+	w = e.do(call{method: "POST", path: "/api/v1/session", body: `{"code":"` + pc.Code + `","name":"phone"}`, hdr: map[string]string{"User-Agent": "test-phone"}})
+	expect(t, w, http.StatusCreated)
+	w = e.do(call{method: "GET", path: "/api/v1/admin/sessions", hdr: bearer(admin)})
+	expect(t, w, http.StatusOK)
+	if !strings.Contains(w.Body.String(), `"name":"phone"`) || !strings.Contains(w.Body.String(), `"ua":"test-phone"`) {
+		t.Fatalf("sessions %s", w.Body)
+	}
+	// A used code is gone.
+	expect(t, e.do(call{method: "POST", path: "/api/v1/session", body: `{"code":"` + pc.Code + `"}`}), http.StatusUnauthorized)
+
+	for _, c := range []struct {
+		tok, from string
+		admin     bool
+	}{{admin, "", true}, {admin, lan, false}, {e.token(auth.Read), "", false}} {
+		w := e.do(call{method: "GET", path: "/api/v1/status", hdr: bearer(c.tok), from: c.from})
+		var st struct {
+			You      struct{ Admin bool }
+			Settings struct {
+				PlayThresholdMs int `json:"play_threshold_ms"`
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.You.Admin != c.admin || st.Settings.PlayThresholdMs != 30_000 {
+			t.Fatalf("status from %q: %s (%v), want admin %v", c.from, w.Body, err, c.admin)
 		}
 	}
 }

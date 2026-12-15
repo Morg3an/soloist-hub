@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"soloist-hub/internal/auth"
 	"soloist-hub/internal/health"
+	"soloist-hub/internal/logger"
 	"soloist-hub/internal/store"
 )
 
@@ -29,6 +31,15 @@ func (s *Server) status(q *req) {
 		"events_blocked":     s.bus.Blocked(), // times the logger made upstream wait
 		"max_volume":         s.cfg.MaxVolume,
 		"hub":                map[string]any{"version": s.cfg.Version, "started_at": s.started},
+		// The caller, so the dashboard shows admin pages only where they work (loopback).
+		"you": map[string]any{"name": q.id.name, "scopes": q.id.scopes, "admin": q.id.can(auth.Admin)},
+		// Fixed rules, shown read-only on the Settings page.
+		"settings": map[string]any{
+			"volume_step":       maxVolumeStep, // the ceiling is max_volume above
+			"play_threshold_ms": logger.PlayThreshold, "session_idle_hours": int(sessionIdle.Hours()),
+			"session_days": int(sessionLifetime.Hours() / 24), "audit_days": int(store.AuditRetention.Hours() / 24),
+			"pairing_minutes": int(auth.PairingTTL.Minutes()),
+		},
 	}
 	if s.cfg.Upstream != nil {
 		out["upstream"] = s.cfg.Upstream()
@@ -356,6 +367,64 @@ func (s *Server) auditLog(q *req) {
 	out := make([]entry, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, entry{e.At, e.Actor, e.ActorKind, e.Action, e.Target, e.Args, e.Result, e.IP})
+	}
+	q.json(http.StatusOK, out)
+}
+
+// createPairingCode makes a single-use code, like `soloist-hub pair`. The code goes only to
+// the caller (never into the audit log); urls are the hub's LAN addresses with the code in
+// the fragment, which browsers don't send to servers, for a QR code a phone can open.
+func (s *Server) createPairingCode(q *req) {
+	var body struct {
+		Scopes string `json:"scopes"`
+	}
+	if !q.decode(&body) {
+		return
+	}
+	if body.Scopes == "" {
+		body.Scopes = auth.Read
+	}
+	scopes, err := auth.ParseScopes(body.Scopes)
+	if err != nil {
+		q.fail(http.StatusBadRequest, "invalid scopes")
+		return
+	}
+	code, hash := auth.NewPairingCode()
+	expires := q.now.Add(auth.PairingTTL)
+	if err := s.db.CreatePairingCode(q.r.Context(), hash, scopes, expires, q.now); err != nil {
+		s.internal(q, err)
+		return
+	}
+	urls := []string{}
+	for i, h := range s.cfg.Hosts {
+		if ip := net.ParseIP(h); h != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			urls = append(urls, s.origins[i]+"/#/pair/"+code)
+		}
+	}
+	q.args = map[string]any{"scopes": strings.Join(scopes, ",")}
+	q.json(http.StatusCreated, map[string]any{"code": code, "scopes": scopes, "expires_at": expires, "urls": urls})
+}
+
+func (s *Server) listSessions(q *req) {
+	list, err := s.db.Sessions(q.r.Context(), sessionIdle, q.now)
+	if err != nil {
+		s.internal(q, err)
+		return
+	}
+	type session struct {
+		ID         int64     `json:"id"`
+		TokenID    int64     `json:"token_id"`
+		Name       string    `json:"name"`
+		UA         string    `json:"ua"`
+		IP         string    `json:"ip"`
+		CreatedAt  time.Time `json:"created_at"`
+		LastSeenAt time.Time `json:"last_seen_at"`
+		ExpiresAt  time.Time `json:"expires_at"`
+		Current    bool      `json:"current"`
+	}
+	out := make([]session, 0, len(list))
+	for _, o := range list {
+		out = append(out, session{o.ID, o.TokenID, o.Name, o.UA, o.IP, o.CreatedAt, o.LastSeenAt, o.ExpiresAt, q.id.kind == "session" && o.ID == q.id.sessionID})
 	}
 	q.json(http.StatusOK, out)
 }

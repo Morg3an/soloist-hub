@@ -55,6 +55,32 @@ func TestTokens(t *testing.T) {
 	}
 }
 
+// The admin list and sign-in share one rule: a session ValidSession refuses is not listed.
+func TestSessionListFollowsValidity(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	short, _ := s.CreateToken(ctx, "short", []byte("h"), []string{"read"}, t0.Add(time.Hour), t0)
+	if _, err := s.CreateSession(ctx, []byte("s"), Session{TokenID: short, Name: "laptop", Scopes: []string{"read"}, CSRFHash: []byte("c"), ExpiresAt: t0.Add(24 * time.Hour)}, "ua", "10.0.0.2", t0); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		at   time.Time
+		idle time.Duration
+		want int
+	}{
+		// ValidSession marks a usable session as seen, so the usable case goes last.
+		{t0.Add(30 * time.Minute), 10 * time.Minute, 0}, // idle too long
+		{t0.Add(time.Hour), 2 * time.Hour, 0},           // its token expired
+		{t0.Add(30 * time.Minute), time.Hour, 1},
+	} {
+		list, err := s.Sessions(ctx, c.idle, c.at)
+		_, valid := s.ValidSession(ctx, []byte("s"), c.idle, c.at)
+		if err != nil || len(list) != c.want || (valid == nil) != (c.want == 1) {
+			t.Errorf("at %v idle %v: listed %d (want %d), ValidSession err %v", c.at.Sub(t0), c.idle, len(list), c.want, valid)
+		}
+	}
+}
+
 func TestSessionsAndPairing(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

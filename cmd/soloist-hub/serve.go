@@ -29,8 +29,6 @@ import (
 	"soloist-hub/web"
 )
 
-const auditRetention = 90 * 24 * time.Hour
-
 // serve runs the long-lived hub: upstream client, listening logger and the HTTPS API.
 func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -214,7 +212,7 @@ func prune(ctx context.Context, db *store.Store, log *slog.Logger) {
 	t := time.NewTicker(24 * time.Hour)
 	defer t.Stop()
 	for {
-		if n, err := db.PruneAudit(ctx, time.Now().Add(-auditRetention)); err != nil {
+		if n, err := db.PruneAudit(ctx, time.Now().Add(-store.AuditRetention)); err != nil {
 			log.Error("prune audit log", "err", err)
 		} else if n > 0 {
 			log.Info("pruned audit log", "rows", n)

@@ -239,10 +239,14 @@ var routes = []route{
 	{"GET /api/v1/stats/overview", auth.Read, readLimit, (*Server).overview},
 	{"POST /api/v1/session", public, func(s *Server) *ratelimit.Limiter { return s.login }, (*Server).createSession},
 	{"DELETE /api/v1/session", auth.Read, readLimit, (*Server).deleteSession},
-	{"GET /api/v1/admin/tokens", auth.Admin, controlLimit, (*Server).listTokens},
+	// Admin reads use the read class: one Access page load is three of them, and the control
+	// class (burst 5) is shared with playback commands. Admin writes stay in control.
+	{"GET /api/v1/admin/tokens", auth.Admin, readLimit, (*Server).listTokens},
 	{"POST /api/v1/admin/tokens", auth.Admin, controlLimit, (*Server).createToken},
 	{"DELETE /api/v1/admin/tokens/{id}", auth.Admin, controlLimit, (*Server).revokeToken},
-	{"GET /api/v1/admin/audit", auth.Admin, controlLimit, (*Server).auditLog},
+	{"GET /api/v1/admin/audit", auth.Admin, readLimit, (*Server).auditLog},
+	{"POST /api/v1/admin/pairing-codes", auth.Admin, controlLimit, (*Server).createPairingCode},
+	{"GET /api/v1/admin/sessions", auth.Admin, readLimit, (*Server).listSessions},
 }
 
 func readLimit(s *Server) *ratelimit.Limiter    { return s.read }

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	playThreshold  = 30_000 // ms listened that always counts as a play (else ≥ 50 % of duration)
+	PlayThreshold  = 30_000 // ms listened that always counts as a play (else ≥ 50 % of duration)
 	seekTolerance  = 2_000  // ms between expected and reported position before it's a seek
 	fromStartLimit = 5_000  // a session that began past this position was joined mid-track
 	minListened    = 1_000  // below this a non-skip session is a phantom and dropped
@@ -178,7 +178,7 @@ func (s *Sessioniser) end(now time.Time, why endReason) []store.Play {
 	}
 	listened := int64(c.listened)
 	dur := c.item.Decorations.Playback.DurationMs
-	completed := listened >= playThreshold || (dur > 0 && 2*listened >= dur)
+	completed := listened >= PlayThreshold || (dur > 0 && 2*listened >= dur)
 	skipped := why == endChanged && !completed && c.startPos <= fromStartLimit && listened > 0
 	if !completed && !skipped && listened < minListened {
 		return nil // never really played (e.g. Soloist restoring a paused session)

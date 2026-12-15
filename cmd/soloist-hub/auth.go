@@ -176,7 +176,7 @@ func pair(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer func() { _ = s.Close() }()
 	code, hash := auth.NewPairingCode()
 	now := time.Now()
-	if err := s.CreatePairingCode(ctx, hash, sc, now.Add(5*time.Minute), now); err != nil {
+	if err := s.CreatePairingCode(ctx, hash, sc, now.Add(auth.PairingTTL), now); err != nil {
 		return err
 	}
 	if err := auditCLI(ctx, s, "pair", "", map[string]any{"scopes": strings.Join(sc, ",")}); err != nil {

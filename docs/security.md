@@ -53,10 +53,11 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 `read` · `control` · `volume` · `search` · `admin`. Default for new tokens: `read`.
 
 ### Sessions (dashboard)
-- `POST /api/v1/session` with a token or a short-lived **pairing code** (8 chars `XXXX-XXXX`, Crockford base32 = 40 bits, 5-minute TTL, single use and consumed atomically, printed by `soloist-hub pair [-scopes …]`). Failed attempts feed the per-IP lockout, so guessing is hopeless within the TTL. A used code creates a token named `<name> (paired)` whose secret is never shown and which expires with the session, so `token list` shows every paired device and `token revoke` ends its session.
+- `POST /api/v1/session` with a token or a short-lived **pairing code** (8 chars `XXXX-XXXX`, Crockford base32 = 40 bits, 5-minute TTL, single use and consumed atomically, printed by `soloist-hub pair [-scopes …]` or made on the dashboard's Access page by an admin on loopback). The Access page also shows it as a QR code of `https://<LAN address>:<port>/#/pair/<code>`: the code sits after `#`, so it never reaches a server, but it stays in that phone's browser history; it works once and for 5 minutes, and the pairing screen removes it from the address bar. Failed attempts feed the per-IP lockout, so guessing is hopeless within the TTL. A used code creates a token named `<name> (paired)` whose secret is never shown and which expires with the session, so `token list` shows every paired device and `token revoke` ends its session.
 - Session cookie: `__Host-shub_session` = `shs_` + 32 random bytes, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute (never past the token's own expiry). Stored hashed. `DELETE /api/v1/session` logs out. Expired sessions and pairing codes are deleted daily, and tokens 30 days after they expire (with their sessions).
 - CSRF: separate random token returned in JSON, sent as `X-CSRF-Token` on every unsafe method of a cookie session, stored hashed. Bearer requests need none (a foreign page can't attach the header). The dashboard keeps it in `localStorage` (so reloads and other tabs can send commands); it is useless without the `HttpOnly` cookie, and script that could read it could already send same-origin requests.
 - Dashboard files (`GET /`, `/assets/*`): public so the pairing screen loads first, Host-checked and rate-limited, but **not audited** (decided 2026-12-15): a page load is several files, and the files hold no data. Every value on screen comes from the authenticated, audited API.
+- `make dev` (development only): Vite on `http://localhost:5173` proxies `/api` to the hub, verifying it with the hub's CA, and swaps the `Origin` header to the hub's own only for requests whose Origin is exactly `http://localhost:5173`. The hub is unchanged: cookies, CSRF and `Sec-Fetch-Site` still apply, and a page on any other origin is refused.
 - Origin: unsafe methods and SSE refuse an `Origin` that isn't `https://<allowed host>:<port>` and any `Sec-Fetch-Site` other than `same-origin`/`none`. Requests with neither header (curl, apps) pass this check; they still need a bearer token, or a session cookie plus its CSRF token for unsafe methods.
 
 ### mTLS
@@ -69,7 +70,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 | Class | Limit |
 |---|---|
 | Auth attempts per IP | `POST /session` 5 / min; any bad credential counts toward a lockout: after 5 / min the IP is locked 1 min, doubling per repeat up to 1 h |
-| `control` commands per identity | 30 / min, burst 5 (admin endpoints use the same class) |
+| `control` commands per identity | 30 / min, burst 5 (admin writes use the same class; admin reads use the read class) |
 | `set_volume` | 60 / min (sliders), burst 10, raise by at most 20 per call unless `admin` |
 | `search` / `intent` (M5) | 20 / min |
 | Reads (`state`, `queue`, `history`, `stats`, `status`, SSE connect) per identity | 120 / min, burst 20 |
