@@ -45,33 +45,44 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 
 ### Tokens
 - Format: `shub_` + 32 random bytes, base64url. Shown **once** at creation (`soloist-hub token create --name phone --scopes read,control`).
-- Stored as SHA-256 hash (high-entropy secret → fast hash is fine); compared in constant time.
+- Stored as SHA-256 hash (high-entropy secret → fast hash is fine). Looked up by that hash (an indexed equality match): timing can at most leak bits of a hash, which give nothing without a preimage. CSRF tokens are compared with `crypto/subtle`.
+- CLI: `soloist-hub token create -name phone -scopes read,control [-expires-days N]`, `token list` (never shows secrets), `token revoke -id N` (also ends the token's sessions, including open SSE streams at their next 25 s keepalive).
 - Fields: scopes, optional expiry, `last_used_at`, revocation.
 
 ### Scopes
 `read` · `control` · `volume` · `search` · `admin`. Default for new tokens: `read`.
 
 ### Sessions (dashboard)
-- `POST /api/v1/session` with a token or a short-lived **pairing code** (6–8 chars, 5-minute TTL, single use, printed by `soloist-hub pair`).
-- Session cookie: `__Host-shub_session`, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute.
-- CSRF: separate random token returned in JSON, sent as `X-CSRF-Token`, stored hashed.
+- `POST /api/v1/session` with a token or a short-lived **pairing code** (8 chars `XXXX-XXXX`, Crockford base32 = 40 bits, 5-minute TTL, single use and consumed atomically, printed by `soloist-hub pair [-scopes …]`). Failed attempts feed the per-IP lockout, so guessing is hopeless within the TTL. A used code creates a token named `<name> (paired)` whose secret is never shown and which expires with the session, so `token list` shows every paired device and `token revoke` ends its session.
+- Session cookie: `__Host-shub_session` = `shs_` + 32 random bytes, `Secure; HttpOnly; SameSite=Strict; Path=/`, 12 h idle / 7 d absolute (never past the token's own expiry). Stored hashed. `DELETE /api/v1/session` logs out. Expired sessions and pairing codes are deleted daily.
+- CSRF: separate random token returned in JSON, sent as `X-CSRF-Token` on every unsafe method of a cookie session, stored hashed. Bearer requests need none (a foreign page can't attach the header).
+- Origin: unsafe methods and SSE refuse an `Origin` that isn't `https://<allowed host>:<port>` and any `Sec-Fetch-Site` other than `same-origin`/`none`. Requests with neither header (curl, apps) are allowed: they must carry a bearer token.
 
 ### mTLS
 - `soloist-hub cert init` creates a private CA (ECDSA P-256 or Ed25519, 0600 key).
 - `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
 - Policy: `admin` scope over non-loopback requires a valid client cert.
+- **Until mTLS lands (M6), `admin` only counts from loopback.** From the LAN an admin token still has every other scope, but admin endpoints, `activate`/`deactivate` and the volume-step exemption answer 403/422. Manage tokens with the CLI on the host.
 
 ### Rate limits (defaults)
 | Class | Limit |
 |---|---|
-| Auth attempts per IP | 5 / min, exponential lockout |
-| `control` commands per identity | 30 / min, burst 5 |
-| `set_volume` | 60 / min (sliders), max step 20 per call unless `admin` |
-| `search` / `intent` | 20 / min |
+| Auth attempts per IP | `POST /session` 5 / min; any bad credential counts toward a lockout: after 5 / min the IP is locked 1 min, doubling per repeat up to 1 h |
+| `control` commands per identity | 30 / min, burst 5 (admin endpoints use the same class) |
+| `set_volume` | 60 / min (sliders), burst 10, raise by at most 20 per call unless `admin` |
+| `search` / `intent` (M5) | 20 / min |
+| Reads (`state`, `queue`, `history`, `stats`, `status`, SSE connect) per identity | 120 / min, burst 20 |
+| `health` per IP | 60 / min |
 | SSE connections per identity | 4 |
+| Audit entries for failed requests per IP | 60 / min, burst 30; overflow is logged, not stored (bounds DB growth under a flood) |
+
+An identity is a token; sessions opened with a token share its buckets. Limits are per process (one hub). Every 429 carries `Retry-After`.
 
 ### Safety rails
-- Volume ceiling configurable (e.g. `max_volume = 80`) enforced in the hub regardless of scope.
+- Volume ceiling `serve -max-volume 80` (default 80) enforced in the hub for every caller, admin included: raising it above the ceiling → 422, nothing sent. Raising it by more than 20 in one call → 422 unless admin from loopback. Turning it down is always allowed, also from above the ceiling (e.g. after a Spotify app set 100), so any `volume` token can quiet a speaker at once.
+- Commands are built from typed, validated fields (`internal/api/commands.go`): unknown commands and unexpected arguments → 400; URIs must match `spotify:(track|album|playlist|episode):<22 base62>` (`add_to_queue`: tracks only); `seek` within the track. Request bodies: JSON only, ≤ 4 KiB, unknown fields rejected.
+- Host allowlist = the names and IPs in the server certificate (`cert init -host …`); anything else → 421, audited.
+- TLS 1.3 only (`MinVersion`), HTTP/2; header/read/idle timeouts bound slow clients.
 - Quiet hours: optional window where `volume` is capped lower and only `owner` tokens can raise it.
 
 ## 5. Network exposure
@@ -79,7 +90,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 Default: **loopback only**. To use from a phone:
 
 1. Preferred: reach the host over **Tailscale/WireGuard**; bind the hub to the VPN interface.
-2. LAN: bind `0.0.0.0:8443`, open only in firewalld's `home`/`trusted` zone:
+2. LAN: `soloist-hub cert init -host <LAN IP>` and `serve -listen <LAN IP>:8443` (or `0.0.0.0:8443`; the Host allowlist still only admits the cert's names), open only in firewalld's `home`/`trusted` zone:
    ```bash
    sudo firewall-cmd --zone=home --add-port=8443/tcp --permanent && sudo firewall-cmd --reload
    ```
@@ -138,8 +149,8 @@ Never pass the key with `-k`: argv is shown by `ps` and by `systemctl status` (p
 - `gitleaks` runs pre-commit and in CI.
 
 ## 8. Logging & privacy
-- Redact: `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, `code`/`state` on `/oauth/*`, anything matching `spak_`/`shub_`.
-- Audit log is append-only from the app's perspective; rotate by size, keep 90 days by default.
+- Redact: `Authorization`, `Cookie`, `Set-Cookie`, `X-CSRF-Token`, `code`/`state` on `/oauth/*`, anything matching `spak_`/`shub_`/`shs_`/`Bearer …`. The hub never logs headers or bodies; `internal/logx.ReplaceAttr` redacts every slog message and attribute as a safety net.
+- Audit log: every API request except successful health checks (who, IP, route, command, args without secrets, status, request id) plus CLI token/pair actions. Append-only: SQLite triggers refuse updates and deletes of rows younger than 90 days; `serve` prunes rows older than 90 days daily. Read it at `GET /api/v1/admin/audit`.
 - Listening history stays local in `hub.db` (`0600`); export/delete via `soloist-hub data export|purge`. Purge requires `-yes` and vacuums the file.
 - CSV export prefixes cells starting with `= + - @`, tab or CR with `'` (spreadsheet formula injection via track titles).
 - The terminal views (`watch`, `history`, `stats`) strip control characters from metadata (terminal escape injection).

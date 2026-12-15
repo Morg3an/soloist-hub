@@ -41,7 +41,6 @@ Trust boundaries (detailed in `security.md`):
 ```
 cmd/soloist-hub/            main, CLI subcommands (serve, token, cert, doctor, migrate)
 internal/
-  config/                   TOML config + env overrides, validation
   upstream/                 Soloist WS client: connect, reconnect, send, decode events
   bus/                      in-process pub/sub (typed events, bounded per-subscriber buffers)
   state/                    materialised "now" model: playback, queue, device, auth, position
@@ -49,7 +48,7 @@ internal/
   store/                    SQLite access, embedded SQL migrations
   auth/                     tokens (hashed), sessions (cookies), scopes, mTLS identity
   ratelimit/                token-bucket per identity + per command class
-  audit/                    append-only audit log writer
+  logx/                     log redaction (slog ReplaceAttr)
   api/                      HTTP router, handlers, SSE stream, middleware chain
   webapi/                   Spotify Web API client (PKCE, refresh, search, metadata)
   intent/                   text → command parser ("play X", "queue Y", "volume 40")
@@ -107,14 +106,16 @@ tracks      (uri PK, entity_type, name, album_uri, album_name, creators_json, co
 plays       (id PK, track_uri FK, started_at, ended_at, listened_ms, completed BOOL,
              skipped BOOL, seeks, source, context_uri, device_name)
 tokens      (id PK, name, hash UNIQUE, scopes, created_at, last_used_at, expires_at, revoked_at)
-sessions    (id PK, token_id FK, hash UNIQUE, csrf_hash, created_at, expires_at, ua, ip)
-audit_log   (id PK, at, actor, actor_kind, action, target, args_json, result, ip)
+sessions    (id PK, hash UNIQUE, csrf_hash, token_id FK NULL, name, scopes, created_at,
+             last_seen_at, expires_at, ua, ip)          -- pairing creates a hidden token, so token_id is set
+pairing_codes (hash PK, scopes, created_at, expires_at, used_at)
+audit_log   (id PK, at, actor, actor_kind, action, target, args_json, result, ip)  -- append-only triggers
 client_certs(serial PK, name, fingerprint, not_after, revoked_at)
 kv          (key PK, value)   -- e.g. web_api refresh token (encrypted), last build expiry
 ```
 
 ### 3.6 Gateway API (`internal/api`)
-Default bind `127.0.0.1:8443` (TLS). LAN exposure is opt-in (`listen = "0.0.0.0:8443"`), see `security.md`.
+Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN exposure is opt-in (`serve -listen <ip>:8443`), see `security.md` §5. Errors are `{"error": "…"}`; every response has `X-Request-Id`.
 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
@@ -125,11 +126,14 @@ Default bind `127.0.0.1:8443` (TLS). LAN exposure is opt-in (`listen = "0.0.0.0:
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |
 | POST | `/api/v1/commands` | per command | `{ "command": "skip_next", "args": {…} }` |
 | GET | `/api/v1/history` | `read` | paged plays |
-| GET | `/api/v1/stats/*` | `read` | top tracks/artists, hours, skip rate, heatmap |
+| GET | `/api/v1/stats/top-tracks`, `/stats/top-artists` `?days=&limit=` | `read` | top lists (hours, skip rate, heatmap come with M4) |
 | GET | `/api/v1/search?q=&type=` | `search` | Web API search proxy |
 | POST | `/api/v1/intent` | `control` | `{ "text": "play lofi beats" }` |
-| POST | `/api/v1/session` | — | exchange token/pairing code → session cookie |
-| * | `/api/v1/admin/*` | `admin` | tokens, certs, audit read |
+| POST | `/api/v1/session` | — | `{"token"}` or `{"code", "name"?}` → session cookie + `csrf_token` |
+| DELETE | `/api/v1/session` | any | log out |
+| GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until M6) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
+| DELETE | `/api/v1/admin/tokens/{id}` | `admin` | revoke (ends its sessions) |
+| GET | `/api/v1/admin/audit?limit=` | `admin` | newest audit entries |
 
 **Command allowlist & scopes**
 
@@ -140,7 +144,11 @@ Default bind `127.0.0.1:8443` (TLS). LAN exposure is opt-in (`listen = "0.0.0.0:
 | `activate`, `deactivate` | `admin` |
 | anything else | rejected 400, audited |
 
-**Middleware chain (order matters):** request id → real-IP (trusted proxies only) → TLS/mTLS identity → authn (bearer or session cookie) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
+Arguments (`args`): `play` optional `uri` (track/album/playlist/episode), `seek` `position_ms`, `set_volume` `volume` (0–100; raising: ≤ ceiling and by ≤ 20 unless admin; lowering always allowed), `set_shuffle`/`set_repeat_*` `enabled`, `add_to_queue` `uri` (track only); the rest none. The response is `202 {"dispatched", "confirmed", "confirmed_by"}`: `command_result` only means dispatched, so the hub waits up to 2 s for the state event that shows the effect (e.g. `pause` → `playback_changed`). Upstream not connected → 503, no `command_result` → 504, Soloist `error` → 502. Outbound commands go through the upstream client's single session goroutine, one at a time.
+
+**SSE** (`/events`): `event: snapshot` first, then `auth_state`, `playback_state`, `track_changed`, … (`command_result`/`error` are not forwarded), `ping` every 25 s. A client that falls behind is dropped and reconnects for a fresh snapshot.
+
+**Middleware chain (order matters):** request id → client IP (the TCP peer: no trusted proxies, forwarding headers ignored) → Host allowlist → TLS/mTLS identity (M6) → authn (bearer or session cookie) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
 
 Why **SSE** for the dashboard instead of WebSocket: one-way fits the event stream, works over plain HTTP/2, reconnects automatically, and is authenticated by the same `HttpOnly` session cookie. Commands go over normal `POST` with CSRF tokens.
 
@@ -180,7 +188,7 @@ POST /intent ─► parse(play, "lofi beats") ─► webapi.Search ─► pick t
 
 ## 5. Deployment
 - Two **systemd user units** (`deploy/systemd/`): `soloist.service` (runs Soloist with `--ws 127.0.0.1:9090`) and `soloist-hub.service` (`After=`/`Wants=` soloist).
-- Paths: config `~/.config/soloist-hub/config.toml`, data `~/.local/share/soloist-hub/` (hub.db, tls/), secrets via `systemd-creds` where available.
+- Paths: configuration is `serve` flags in the unit (no config file yet), data `~/.local/share/soloist-hub/` (hub.db, tls/), secrets via `systemd-creds` where available.
 - Targets: Fedora x86_64 now; aarch64 (Pi 4/5, Debian trixie+, glibc ≥ 2.38 for Soloist) later — the hub is a static, cgo-free Go binary so cross-compiling is trivial.
 
 ## 6. Observability

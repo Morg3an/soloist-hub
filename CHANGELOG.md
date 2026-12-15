@@ -1,5 +1,17 @@
 # Changelog
 
+## M3 — Authenticated gateway
+- `internal/api`: HTTPS API (TLS 1.3 only, HTTP/2) with the middleware chain from `docs/architecture.md` §3.6: request id, Host allowlist (= cert names, 421), bearer token or session cookie, CSRF on cookie sessions, Origin/`Sec-Fetch-Site` checks, per-identity rate limits, scope check, audit entry for every request. Security headers (CSP, HSTS, nosniff, no-referrer, no-store) on every response.
+- Endpoints: `health`, `status`, `state`, `queue`, `events` (SSE, ≤ 4 per identity, credentials re-checked every 25 s), `commands`, `history`, `stats/top-tracks|top-artists`, `session` (login/logout), `admin/tokens`, `admin/audit`.
+- Command allowlist with typed arguments, URI checks, volume ceiling (`-max-volume`, default 80) and step limit; commands are confirmed by state events (`confirmed_by`). `admin` only counts from loopback until mTLS (M6).
+- `internal/upstream`: `Client.Send`: commands go one at a time through the session goroutine and wait for `command_result`/`error` (3 s).
+- `internal/auth` (tokens `shub_`, sessions `shs_`, pairing codes, private CA + server cert), `internal/ratelimit` (`golang.org/x/time/rate` buckets + exponential login lockout), `internal/logx` (log redaction on every slog handler).
+- Migration `0002_auth`: `tokens`, `sessions`, `pairing_codes`, `audit_log` (append-only triggers, 90-day retention).
+- CLI: `cert init`, `token create|list|revoke`, `pair`; `serve -listen -tls-dir -max-volume`.
+- Pairing codes create a hidden token (`<name> (paired)`), so `token revoke` can end a paired device's session; expired sessions and codes are pruned daily. Lowering the volume is never limited. `serve` creates a loopback-only certificate when none exists and stops cleanly when the HTTPS server fails. `/status` reports `events_blocked`. One name rule (`auth.ValidName`) for CLI and API. `command_result` confirmed against a real Soloist recording.
+- Unit install uses `systemctl --user link` (refuses a missing path; `ln -s "$PWD/…"` from the wrong folder left a dangling link).
+- Tests: every route is checked for 401/403/429 and audit entries automatically; CSRF, Origin, bad Host, cookie flags, lockout, volume rails, TLS 1.2 refusal, SSE cap and revocation.
+
 ## M2 — Listening logger
 - `internal/store`: SQLite (`modernc.org/sqlite`) with embedded, versioned migrations (`tracks`, `plays`, `kv`), `0600` file, history/top/export/purge queries.
 - `internal/logger`: sessioniser for plays, skips, seeks, repeat-one, upstream drops and phantom sessions (rules in `docs/architecture.md` §3.4), saving the open play on shutdown.

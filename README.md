@@ -14,7 +14,7 @@ it, and everything else talks to soloist-hub.
 | M0 Foundations | done | Sandboxed `soloist` user unit, CI, secret scanning, pinned tooling |
 | M1 Upstream core | done | Robust Soloist client (reconnect, resync), live `watch` view |
 | M2 Listening logger | done | Local listening history in SQLite: `history`, `stats`, `data export/purge` |
-| M3 Gateway | planned | HTTPS API with tokens, scopes, rate limits, audit log |
+| M3 Gateway | built, awaiting phone check | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
 | M4 Dashboard | planned | Embedded web dashboard (phone + desktop) |
 | M5 Search & text control | planned | "play <album>", "queue <track>" via the Spotify Web API |
 | M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
@@ -26,11 +26,12 @@ Details: [`docs/milestones.md`](docs/milestones.md).
 ```
 Spotify apps ──Connect──► soloist (daemon) ◄──ws://127.0.0.1:9090── soloist-hub ──► hub.db
                               │                                        │
-                              └─► PipeWire ─► speakers                  └─► CLI today, HTTPS API + dashboard later
+                              └─► PipeWire ─► speakers                  └─► CLI, HTTPS API :8443 (dashboard in M4)
 ```
 
 - Soloist's WebSocket is bound to **loopback only**; the hub refuses any non-loopback address.
-- The hub never forwards raw frames: clients will send allowlisted commands, the hub builds the frame.
+- The hub never forwards raw frames: clients send allowlisted commands, the hub builds the frame.
+- The API is HTTPS only (TLS 1.3, private CA), on loopback unless you opt in to LAN/VPN.
 - Listening history stays on your machine (`~/.local/share/soloist-hub/hub.db`, mode `0600`).
 
 Read [`docs/architecture.md`](docs/architecture.md) and [`docs/security.md`](docs/security.md) for the full design and threat model.
@@ -67,7 +68,8 @@ Run it as a sandboxed user service with the WebSocket on `127.0.0.1:9090`:
 
 ```bash
 mkdir -p ~/.config/systemd/user
-ln -s "$PWD/deploy/systemd/soloist.service" ~/.config/systemd/user/
+# from the repo root; `link` refuses a path that doesn't exist
+systemctl --user link "$PWD/deploy/systemd/soloist.service"
 systemctl --user daemon-reload && systemctl --user enable --now soloist
 soloist ctl -w 127.0.0.1:9090 now --json      # sanity check
 ```
@@ -79,10 +81,26 @@ The Spotify Connect device is named after your hostname.
 ```bash
 make build                                     # → bin/soloist-hub
 install -m 755 bin/soloist-hub ~/.local/bin/
-ln -s "$PWD/deploy/systemd/soloist-hub.service" ~/.config/systemd/user/
+soloist-hub cert init                          # private CA + server cert in ~/.local/share/soloist-hub/tls
+                                               # (serve makes a loopback-only one if you skip this)
+systemctl --user link "$PWD/deploy/systemd/soloist-hub.service"   # from the repo root
 systemctl --user daemon-reload && systemctl --user enable --now soloist-hub
 journalctl --user -u soloist-hub -f            # JSON logs
 ```
+
+### 3. Reaching the API from a phone (optional)
+
+The API listens on `127.0.0.1:8443`. To use it from another device on your LAN or VPN:
+
+```bash
+soloist-hub cert init -host 192.168.1.10       # your machine's LAN/VPN IP (and/or a name); keeps the CA
+# add  -listen 192.168.1.10:8443  to ExecStart in deploy/systemd/soloist-hub.service, then:
+systemctl --user daemon-reload && systemctl --user restart soloist-hub
+sudo firewall-cmd --zone=home --add-port=8443/tcp --permanent && sudo firewall-cmd --reload
+```
+
+Install `~/.local/share/soloist-hub/tls/ca.pem` as a trusted CA on the phone. Never
+port-forward the hub to the internet ([`docs/security.md` §5](docs/security.md)).
 
 ## Usage
 
@@ -92,7 +110,28 @@ soloist-hub history -limit 20          # recent plays and skips
 soloist-hub stats top -days 30         # top tracks and artists
 soloist-hub data export -format csv > history.csv   # or -format json
 soloist-hub data purge -yes            # delete all listening history
+
+soloist-hub token create -name phone -scopes read,control   # prints the token once
+soloist-hub token list
+soloist-hub token revoke -id 3         # also ends its sessions
+soloist-hub pair -scopes read,control  # single-use code for a browser, valid 5 minutes;
+                                       # the device then shows in `token list` as "<name> (paired)"
 ```
+
+API examples (scopes: `read`, `control`, `volume`, `search`, `admin`; endpoint list in
+[`docs/architecture.md` §3.6](docs/architecture.md)):
+
+```bash
+CA=~/.local/share/soloist-hub/tls/ca.pem; H="Authorization: Bearer $TOKEN"
+curl --cacert $CA -H "$H" https://127.0.0.1:8443/api/v1/state
+curl --cacert $CA -H "$H" -H 'Content-Type: application/json' \
+     -d '{"command":"skip_next"}' https://127.0.0.1:8443/api/v1/commands
+curl --cacert $CA -H "$H" -N https://127.0.0.1:8443/api/v1/events     # live events (SSE)
+```
+
+Volume is capped at `-max-volume` (default 80) and goes up at most 20 per call; turning it
+down is never limited. Every request is
+in the audit log (`GET /api/v1/admin/audit`, admin token, from the host itself).
 
 `watch` and `serve` find Soloist via `-ws 127.0.0.1:9090`, or, without `-ws`, from the
 `ws.addr`/`ws.port` files in Soloist's data dir (works with `--ws 127.0.0.1:0`). Read commands
@@ -122,5 +161,6 @@ first. It has the hard rules (loopback only, no secrets in logs, append-only mig
 | `internal/upstream/` | Soloist WebSocket client, protocol types, fake server, fixtures |
 | `internal/bus/`, `internal/state/` | event fan-out, live state snapshot |
 | `internal/logger/`, `internal/store/` | play sessioniser, SQLite + migrations |
+| `internal/api/`, `internal/auth/`, `internal/ratelimit/`, `internal/logx/` | HTTPS API, credentials and certs, rate limits, log redaction |
 | `deploy/systemd/` | sandboxed user units |
 | `docs/` | architecture, security, UI, milestones, dependencies |
