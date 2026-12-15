@@ -330,3 +330,33 @@ func (s *Store) PruneAuth(ctx context.Context, now time.Time) error {
 	}
 	return nil
 }
+
+// GetKV returns the value stored under key, or ErrNotFound.
+func (s *Store) GetKV(ctx context.Context, key string) ([]byte, error) {
+	var v []byte
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM kv WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", key, err)
+	}
+	return v, nil
+}
+
+// PutKV stores value under key, replacing any older value.
+func (s *Store) PutKV(ctx context.Context, key string, value []byte) error {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO kv (key, value) VALUES (?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+		return fmt.Errorf("write %s: %w", key, err)
+	}
+	return nil
+}
+
+// DeleteKV removes key; a missing key is not an error.
+func (s *Store) DeleteKV(ctx context.Context, key string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM kv WHERE key = ?`, key); err != nil {
+		return fmt.Errorf("delete %s: %w", key, err)
+	}
+	return nil
+}

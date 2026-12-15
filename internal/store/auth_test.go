@@ -202,3 +202,25 @@ func TestAuditLogChangesOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestKV(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, err := s.GetKV(ctx, "k"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing key: %v", err)
+	}
+	for _, v := range []string{"one", "two"} { // the second write replaces the first
+		if err := s.PutKV(ctx, "k", []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, err := s.GetKV(ctx, "k"); err != nil || string(v) != "two" {
+		t.Fatalf("GetKV = %q, %v", v, err)
+	}
+	if err := s.DeleteKV(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetKV(ctx, "k"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after delete: %v", err)
+	}
+}
