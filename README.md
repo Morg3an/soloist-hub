@@ -16,7 +16,7 @@ it, and everything else talks to soloist-hub.
 | M2 Listening logger | done | Local listening history in SQLite: `history`, `stats`, `data export/purge` |
 | M3 Gateway | done | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
 | M4 Dashboard | done | Embedded web dashboard (desktop, phone-width ready) |
-| M5 Search & text control | in progress: Spotify sign-in, search | "play <album>", "queue <track>" via the Spotify Web API |
+| M5 Search & text control | in progress: Spotify sign-in, search, text commands | "play <album>", "queue <track>" via the Spotify Web API |
 | M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
 
 Details: [`docs/milestones.md`](docs/milestones.md).
@@ -165,6 +165,8 @@ curl --cacert $CA -H "$H" -H 'Content-Type: application/json' \
      -d '{"command":"skip_next"}' https://127.0.0.1:8443/api/v1/commands
 curl --cacert $CA -H "$H" -N https://127.0.0.1:8443/api/v1/events     # live events (SSE)
 curl --cacert $CA -H "$H" -G --data-urlencode 'q=lofi beats' https://127.0.0.1:8443/api/v1/search  # needs step 4
+curl --cacert $CA -H "$H" -H 'Content-Type: application/json' \
+     -d '{"text":"play album kind of blue"}' https://127.0.0.1:8443/api/v1/intent   # control + search
 ```
 
 Volume is capped at `-max-volume` (default 80) and goes up at most 20 per call; turning it
