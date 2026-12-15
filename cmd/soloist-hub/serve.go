@@ -69,6 +69,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if left := time.Until(cert.Leaf.NotAfter); left < 30*24*time.Hour {
+		log.Warn("server certificate expires soon: run `soloist-hub cert init -host <LAN IP>` and restart",
+			"expires_at", cert.Leaf.NotAfter, "days_left", int(left.Hours()/24))
+	}
 	db, err := store.Open(ctx, *dbPath)
 	if err != nil {
 		return err
@@ -90,7 +94,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 
 	cfg := api.Config{
 		Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files(),
-		Version: version(), Upstream: up.Stats,
+		Version: version(), Upstream: up.Stats, CertEnd: cert.Leaf.NotAfter,
 		HashesLog: filepath.Join(filepath.Dir(*dbPath), "soloist-hashes.log"), // AGENTS.md: logged at install
 	}
 	srv := api.NewHTTPServer(addrs[0], api.New(cfg, db, st, b, up, clock.Real{}, log).Handler(), cert, log)

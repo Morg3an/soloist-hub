@@ -44,6 +44,9 @@ func (s *Server) status(q *req) {
 	if s.cfg.Upstream != nil {
 		out["upstream"] = s.cfg.Upstream()
 	}
+	if !s.cfg.CertEnd.IsZero() { // browsers refuse the hub after this; renew with `cert init`
+		out["cert"] = map[string]any{"expires_at": s.cfg.CertEnd}
+	}
 	if b, ok := health.SoloistBuild(s.cfg.HashesLog); ok {
 		out["soloist"] = b
 	}

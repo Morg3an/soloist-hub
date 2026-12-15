@@ -62,6 +62,7 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 
 ### mTLS
 - `soloist-hub cert init` creates a private CA (ECDSA P-256, 0600 key), **name-constrained** (critical extension) to private IPs (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10, ::1, fc00::/7) and `localhost`/`.local`/`.lan`/`.home.arpa`/`.internal`. A phone that trusts it can't be fooled about any public site, even if `ca-key.pem` leaks. `cert init -host` refuses other names; a CA from before the constraints is replaced on the next `cert init` (re-install `ca.pem`).
+- The server certificate lasts 397 days. `/status` reports its end date (`cert.expires_at`, shown on the Device page, which warns in the last 30 days) and `serve` logs a warning at start in that window. Renew with `soloist-hub cert init -host <LAN IP>` (the same hosts as before; without `-host` it is loopback-only), then restart the hub: the CA is kept, so phones don't need `ca.pem` again.
 - M6: `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
 - M6 policy: `admin` scope over non-loopback requires a valid client cert.
 - **Until mTLS lands (M6), `admin` only counts from loopback.** From the LAN an admin token still has every other scope, but admin endpoints, `activate`/`deactivate` and the volume-step exemption answer 403/422. Manage tokens with the CLI on the host.

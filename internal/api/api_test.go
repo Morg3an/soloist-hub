@@ -83,6 +83,8 @@ const (
 	host     = "hub.lan:8443"
 )
 
+var certEnd = time.Date(2028, 1, 16, 12, 0, 0, 0, time.UTC)
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -97,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	st := state.New(c)
 	go st.Run(ctx, b.Subscribe(64, bus.Block).C)
 	up := &fakeSender{bus: b}
-	s := New(Config{Hosts: []string{"127.0.0.1", "::1", "localhost", "hub.lan"}, Port: "8443", MaxVolume: 80}, db, st, b, up, c, slog.New(slog.DiscardHandler))
+	s := New(Config{Hosts: []string{"127.0.0.1", "::1", "localhost", "hub.lan"}, Port: "8443", MaxVolume: 80, CertEnd: certEnd}, db, st, b, up, c, slog.New(slog.DiscardHandler))
 	s.confirmTimeout = 50 * time.Millisecond
 	e := &env{t: t, s: s, h: s.Handler(), db: db, bus: b, st: st, up: up, clock: c}
 	e.playing(40)
@@ -791,8 +793,11 @@ func TestAdminPairingCodesAndSessions(t *testing.T) {
 			Settings struct {
 				PlayThresholdMs int `json:"play_threshold_ms"`
 			}
+			Cert struct {
+				ExpiresAt time.Time `json:"expires_at"`
+			}
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.You.Admin != c.admin || st.Settings.PlayThresholdMs != 30_000 {
+		if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st.You.Admin != c.admin || st.Settings.PlayThresholdMs != 30_000 || !st.Cert.ExpiresAt.Equal(certEnd) {
 			t.Fatalf("status from %q: %s (%v), want admin %v", c.from, w.Body, err, c.admin)
 		}
 	}

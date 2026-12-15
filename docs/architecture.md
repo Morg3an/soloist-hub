@@ -120,7 +120,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | Method | Path | Scope | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/health` | none | liveness only (no details) |
-| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown); `you` (the caller's name, scopes and whether admin counts here, i.e. on loopback); `settings` (fixed rules shown read-only: volume step, play threshold, sign-in and audit retention, pairing code lifetime) |
+| GET | `/api/v1/status` | `read` | `max_volume` (the ceiling); `hub` version and start time; `upstream` counters (connects, events, unknown, invalid); `soloist` version, build and expiry, read from `soloist-hashes.log` (omitted when unknown); `you` (the caller's name, scopes and whether admin counts here, i.e. on loopback); `settings` (fixed rules shown read-only: volume step, play threshold, sign-in and audit retention, pairing code lifetime); `cert.expires_at` (the HTTPS certificate's end date) |
 | GET | `/api/v1/state` | `read` | current snapshot |
 | GET | `/api/v1/queue?limit=` | `read` | queue (≤ 80) |
 | GET | `/api/v1/events` | `read` | **SSE** stream (snapshot first, then deltas) |

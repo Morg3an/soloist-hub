@@ -59,6 +59,7 @@ type Config struct {
 	Version   string                // hub build
 	Upstream  func() upstream.Stats // Soloist client counters
 	HashesLog string                // soloist-hashes.log, for the Soloist build and expiry
+	CertEnd   time.Time             // the server certificate's NotAfter
 }
 
 // Server serves the API. Create it with New.

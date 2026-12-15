@@ -20,6 +20,9 @@
   const health = $derived(
     daysLeft <= 0 ? "expired" : daysLeft <= 3 ? "danger" : daysLeft <= 14 ? "warn" : "ok",
   );
+  const certDays = $derived(
+    st?.cert ? Math.ceil((Date.parse(st.cert.expires_at) - live.now) / DAY) : Infinity,
+  );
   const yes = (b: boolean | undefined) => (b ? "Yes" : "No");
 
   function stopHere() {
@@ -110,7 +113,16 @@
       <dd>{live.stream === "live" ? "Live" : "Reconnecting"}</dd>
       <dt>Events dropped</dt>
       <dd>{st?.events_dropped ?? "–"}</dd>
+      <dt>Certificate until</dt>
+      <dd class:soon={certDays <= 30}>{st?.cert ? dateOnly(new Date(st.cert.expires_at)) : "–"}</dd>
     </dl>
+    {#if certDays <= 30}
+      <p class="soon">
+        {certDays > 0 ? `${certDays} days left.` : "Expired."} On the hub's computer run
+        <code>soloist-hub cert init -host &lt;LAN IP&gt;</code> and restart the hub; phones keep the same
+        CA.
+      </p>
+    {/if}
   </section>
 </div>
 
@@ -120,6 +132,9 @@
 </details>
 
 <style>
+  .soon {
+    color: var(--warn);
+  }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
