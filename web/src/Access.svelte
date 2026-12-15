@@ -70,7 +70,7 @@
       error = explain(e);
     }
   }
-  $effect(() => void load());
+  $effect(() => void load()); // also reruns when changesOnly changes (load reads it)
 
   const scopes = $derived(
     SCOPES.map(([s]) => s)
@@ -294,7 +294,7 @@
     aria-label="Filter the audit log"
   />
   <label class="changes">
-    <input type="checkbox" bind:checked={changesOnly} onchange={load} /> Only changes and failures
+    <input type="checkbox" bind:checked={changesOnly} /> Only changes and failures
     <span class="muted">(hides successful page loads)</span>
   </label>
   <!-- Scrolls sideways on phones; focusable so keyboard users can scroll it too. -->
