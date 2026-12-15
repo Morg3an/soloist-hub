@@ -14,6 +14,7 @@ import (
 
 	"soloist-hub/internal/bus"
 	"soloist-hub/internal/clock"
+	"soloist-hub/internal/logx"
 	"soloist-hub/internal/state"
 	"soloist-hub/internal/upstream"
 )
@@ -35,7 +36,7 @@ func watch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level, ReplaceAttr: logx.ReplaceAttr}))
 
 	b := bus.New[upstream.Event]()
 	st := state.New(clock.Real{})
