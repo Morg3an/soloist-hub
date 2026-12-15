@@ -84,7 +84,7 @@ func (s *Server) overview(q *req) {
 }
 
 // cover passes the stored cover list through; the dashboard picks a size and only loads
-// i.scdn.co URLs (the CSP allows no other image host either).
+// Spotify CDN URLs (the CSP allows no other image host either).
 func cover(raw string) json.RawMessage {
 	if !json.Valid([]byte(raw)) {
 		return json.RawMessage("[]")

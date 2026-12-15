@@ -200,7 +200,7 @@ var searchAnswer = `{
  "tracks": {"items": [
   {"uri": "spotify:track:` + id22 + `", "name": "Song", "explicit": true, "duration_ms": 200000,
    "artists": [{"name": "A"}, {"name": "B"}],
-   "album": {"name": "Record", "images": [{"url": "https://i.scdn.co/image/big"}, {"url": "https://i.scdn.co/image/small"}, {"url": "https://evil.example/x"}]}},
+   "album": {"name": "Record", "images": [{"url": "https://i.scdn.co/image/big"}, {"url": "https://i.scdn.co/image/small"}, {"url": "https://evil.example/x"}, {"url": "https://i.scdn.co.evil.example/x"}, {"url": "http://i.scdn.co/x"}]}},
   {"uri": "spotify:artist:` + id22 + `", "name": "Wrong kind"}]},
  "albums": {"items": [
   {"uri": "spotify:album:` + id22 + `", "name": "Record", "artists": [{"name": "A"}], "images": [{"url": "https://i.scdn.co/image/a"}]},
@@ -238,7 +238,7 @@ func TestSearch(t *testing.T) {
 	want := Results{
 		Tracks:    []Item{{URI: "spotify:track:" + id22, Name: "Song", Artists: []string{"A", "B"}, Album: "Record", Explicit: true, DurationMS: 200000, Image: "https://i.scdn.co/image/small"}},
 		Albums:    []Item{{URI: "spotify:album:" + id22, Name: "Record", Artists: []string{"A"}, Image: "https://i.scdn.co/image/a"}},
-		Playlists: []Item{{URI: "spotify:playlist:" + id22, Name: "Mix", Owner: "Someone"}},
+		Playlists: []Item{{URI: "spotify:playlist:" + id22, Name: "Mix", Owner: "Someone", Image: "https://mosaic.scdn.co/640/x"}},
 		Episodes:  []Item{{URI: "spotify:episode:" + id22, Name: "Ep", DurationMS: 1000, Image: "https://i.scdn.co/image/e"}},
 	}
 	if !reflect.DeepEqual(r, want) {

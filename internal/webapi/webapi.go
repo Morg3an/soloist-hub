@@ -298,7 +298,7 @@ type Item struct {
 	Owner      string   `json:"owner,omitempty"`       // playlists
 	Explicit   bool     `json:"explicit,omitempty"`    // tracks, episodes
 	DurationMS int      `json:"duration_ms,omitempty"` // tracks, episodes
-	Image      string   `json:"image,omitempty"`       // smallest, and only from i.scdn.co (the dashboard's CSP)
+	Image      string   `json:"image,omitempty"`       // smallest, and only from Spotify's CDNs (the dashboard's CSP)
 }
 
 // Search asks Spotify for q (1–250 characters, checked by the caller). Answers are kept for
@@ -431,11 +431,22 @@ func (p page) items(kind string) []Item {
 			it.Owner = r.Owner.DisplayName
 		}
 		for _, im := range imgs { // Spotify lists them largest first
-			if strings.HasPrefix(im.URL, "https://i.scdn.co/") {
+			if spotifyImage(im.URL) {
 				it.Image = im.URL
 			}
 		}
 		out = append(out, it)
 	}
 	return out
+}
+
+// spotifyImage reports whether s is on Spotify's image CDNs, the only image hosts the
+// dashboard's CSP allows: https://*.scdn.co and https://*.spotifycdn.com.
+func spotifyImage(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	h := u.Hostname()
+	return strings.HasSuffix(h, ".scdn.co") || strings.HasSuffix(h, ".spotifycdn.com")
 }

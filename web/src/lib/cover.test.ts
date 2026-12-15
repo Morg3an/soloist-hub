@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { pickCover, stageTint } from "./cover";
+import { pickCover, spotifyImage, stageTint } from "./cover";
 
 const covers = [
   { url: "https://i.scdn.co/image/s", size: "small" },
@@ -12,7 +12,18 @@ it("prefers the asked size, then the first", () => {
   expect(pickCover(null, "large")).toBeUndefined();
 });
 
-it("only loads from Spotify's image host", () => {
+it("only loads from Spotify's image CDNs", () => {
+  for (const ok of ["https://mosaic.scdn.co/640/x", "https://image-cdn-ak.spotifycdn.com/image/x"])
+    expect(spotifyImage(ok)).toBe(ok);
+  for (const bad of [
+    "https://scdn.co.evil.example/x",
+    "https://evilscdn.co/x",
+    "https://i.scdn.co:444/x",
+    "https://user@i.scdn.co/x",
+    "not a url",
+    undefined,
+  ])
+    expect(spotifyImage(bad)).toBeUndefined();
   expect(
     pickCover([{ url: "https://evil.example/x.png", size: "large" }], "large"),
   ).toBeUndefined();

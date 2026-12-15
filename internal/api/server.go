@@ -40,7 +40,8 @@ const (
 	maxBody         = 4 << 10 // every request body is a small JSON object
 	maxSSE          = 4       // concurrent event streams per identity
 
-	csp = "default-src 'self'; img-src 'self' https://i.scdn.co; connect-src 'self'; " +
+	// Images: Spotify's CDNs only (covers on i.scdn.co, playlist covers on other subdomains).
+	csp = "default-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; " +
 		"frame-ancestors 'none'; base-uri 'none'"
 )
 
