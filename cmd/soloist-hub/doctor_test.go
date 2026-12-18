@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,6 +39,7 @@ func doctorEnv(t *testing.T, glibc, wsAddr string) (home, proc string) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("SOLOIST_HUB_CONTAINER", "")
 	oldRun, oldProc := runCmd, procDir
 	t.Cleanup(func() { runCmd, procDir = oldRun, oldProc })
 	procDir = proc
@@ -168,5 +170,26 @@ func TestDoctorExpiredCertificateFails(t *testing.T) {
 	var out, errb bytes.Buffer
 	if err := doctor(context.Background(), nil, &out, &errb); err == nil || !strings.Contains(out.String(), "FAIL  certificate") {
 		t.Fatalf("err %v\n%s", err, out.String())
+	}
+}
+
+func TestDoctorContainerSkipsHostChecks(t *testing.T) {
+	doctorEnv(t, "glibc 2.35", "0100007F:2382") // old glibc would FAIL on a host
+	t.Setenv("SOLOIST_HUB_CONTAINER", "1")
+	runCmd = func(name string, _ ...string) (string, error) {
+		t.Errorf("container mode ran %s", name)
+		return "", errors.New("no host commands in a container")
+	}
+	var out, errb bytes.Buffer
+	if err := doctor(context.Background(), nil, &out, &errb); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	for _, skipped := range []string{"glibc", "soloist.service", "sandbox", "api key"} {
+		if strings.Contains(out.String(), skipped) {
+			t.Errorf("%q checked in a container:\n%s", skipped, out.String())
+		}
+	}
+	if !strings.Contains(out.String(), "/opt/soloist/soloist not found") {
+		t.Errorf("binary not looked up at the mount point:\n%s", out.String())
 	}
 }

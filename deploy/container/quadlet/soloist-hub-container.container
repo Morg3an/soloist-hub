@@ -1,0 +1,37 @@
+# Rootless Podman alternative to compose.yaml; see soloist-container.container.
+# Before the first start, create the CA and certificate (the service hides the CA key):
+#   podman run --rm --userns keep-id -v ~/.local/share/soloist-hub:/data/soloist-hub:z \
+#     ghcr.io/morg3an/soloist-hub:1.1.0 soloist-hub cert init [-host <LAN IP>]
+[Unit]
+Description=soloist-hub in a container (HTTPS API and listening logger)
+Wants=soloist-container.service
+After=soloist-container.service
+# Skipped (not started) until cert init has run: otherwise Podman creates tls/ and the
+# masked ca-key.pem as a container uid, and cert init can no longer write there.
+ConditionPathExists=%h/.local/share/soloist-hub/tls/server.pem
+
+[Container]
+Image=ghcr.io/morg3an/soloist-hub:1.1.0
+Network=host
+UserNS=keep-id
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=256
+# doctor (the health check) reads the Soloist binary's hash and expiry.
+Volume=%h/.local/bin/soloist:/opt/soloist/soloist:ro,z
+Volume=%h/.local/share/soloist-hub:/data/soloist-hub:z
+# serve never needs the CA key: hidden, like the unit's InaccessiblePaths.
+Volume=/dev/null:/data/soloist-hub/tls/ca-key.pem:ro
+# LAN: add -listen 127.0.0.1:8443,<LAN IP>:8443 in a drop-in (README step 3).
+Exec=soloist-hub serve -ws 127.0.0.1:9090 -max-volume 80
+HealthCmd=soloist-hub doctor
+HealthInterval=5m
+HealthStartPeriod=30s
+
+[Service]
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

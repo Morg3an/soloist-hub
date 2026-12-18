@@ -1,0 +1,3 @@
+# The image only needs the release tarballs; everything else (.env, node_modules) stays out.
+*
+!dist/*.tar.gz

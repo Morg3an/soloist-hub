@@ -1,0 +1,66 @@
+# Soloist and the hub as two containers from one image, on the host's network like the
+# systemd units: Soloist's WebSocket stays on 127.0.0.1:9090 (never anywhere else, AGENTS.md
+# rule 1), the dashboard on https://127.0.0.1:8443. Host network because Spotify Connect
+# finds Soloist over mDNS on your LAN. Setup: README, "Run with Docker or Podman".
+# Hardening rationale: docs/security.md §6, "Containers".
+name: soloist-hub
+
+x-common: &common
+  image: ${IMAGE:-ghcr.io/morg3an/soloist-hub:1.1.0}
+  network_mode: host
+  user: "${UID:?set UID in .env (id -u)}:${GID:?set GID in .env (id -g)}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  pids_limit: 256
+
+# Bind mounts use the short form: only it passes z/Z (SELinux relabel; ignored elsewhere).
+# z = shared by several containers, Z = one container only. Create the host dirs first
+# (README): a missing one would be created by Docker, owned by root.
+x-soloist-bin: &soloist-bin ${SOLOIST_BIN:-${HOME}/.local/bin/soloist}:/opt/soloist/soloist:ro,z
+x-hub-data: &hub-data ${HUB_DATA:-${HOME}/.local/share/soloist-hub}:/data/soloist-hub:z
+
+services:
+  soloist:
+    <<: *common
+    # Never -k: the key is stored once with setup-api-key (README).
+    command: ["/opt/soloist/soloist", "-n", "${DEVICE_NAME:?set DEVICE_NAME in .env}", "-w", "127.0.0.1:9090"]
+    restart: on-failure:3 # exit 10 (expired build) can't be fixed by a restart
+    # Not SELinux-confined: a confined container can't connect to your sound server's socket
+    # (even relabeled). The same as the systemd unit, which runs unconfined too.
+    security_opt: [no-new-privileges:true, label=disable]
+    volumes:
+      - *soloist-bin # your Soloist download; the hub mounts it too (doctor checks hash and expiry)
+      - ${SOLOIST_DATA:-${HOME}/.local/share/soloist}:/data/soloist:Z
+      - ${SOLOIST_CACHE:-${HOME}/.cache/soloist}:/cache/soloist:Z
+      # Sound: the Pulse socket, which Soloist uses for output (PipeWire provides it too).
+      - ${XDG_RUNTIME_DIR:?log in to a desktop session}/pulse/native:/run/pulse/native
+
+  # One-shot: creates the private CA and a loopback-only certificate on the first start.
+  # Also the way to run CLI commands: docker compose run --rm setup soloist-hub cert init -host <LAN IP>
+  setup:
+    <<: *common
+    command: ["sh", "-c", "test -f /data/soloist-hub/tls/server.pem || soloist-hub cert init"]
+    restart: "no"
+    volumes:
+      - *hub-data
+
+  hub:
+    <<: *common
+    command: ["soloist-hub", "serve", "-ws", "127.0.0.1:9090", "-max-volume", "80"]
+    restart: on-failure
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      soloist: { condition: service_started }
+    volumes:
+      - *soloist-bin
+      - *hub-data
+      # serve never needs the CA key; hide it so a compromised hub can't mint certificates
+      # your phone trusts (the units' InaccessiblePaths).
+      - /dev/null:/data/soloist-hub/tls/ca-key.pem:ro
+    healthcheck:
+      test: ["CMD", "soloist-hub", "doctor"] # FAIL lines (expired build, exposed WS…) → unhealthy
+      interval: 5m
+      start_period: 30s
+      start_interval: 10s

@@ -8,7 +8,7 @@ GO ?= go
 export GOTOOLCHAIN ?= auto
 export PATH := $(shell GOTOOLCHAIN=auto $(GO) env GOROOT)/bin:$(shell $(GO) env GOPATH)/bin:$(PATH)
 
-.PHONY: build web fake-soloist dev e2e test lint sec tools deps-update release
+.PHONY: build web fake-soloist dev e2e test lint sec tools deps-update release image
 
 # VERSION: the release tag (set by the release workflow); empty shows the git revision.
 VERSION ?=
@@ -18,6 +18,11 @@ build: web
 # Release tarballs + SHA256SUMS in dist/, reproducible; the release workflow runs this on a v* tag.
 release:
 	./tools/release.sh $(VERSION)
+
+# image: the container image from the tarball of the same VERSION (run make release first).
+image:
+	@test -n "$(VERSION)" || { echo "usage: make image VERSION=vX.Y.Z (after make release VERSION=vX.Y.Z)" >&2; exit 1; }
+	docker build -f deploy/container/Dockerfile --build-arg VERSION=$(VERSION) -t soloist-hub:$(VERSION) .
 
 # The dashboard, embedded by the Go build (web/embed.go). Bun version: web/.bun-version.
 web:

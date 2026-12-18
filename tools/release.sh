@@ -15,12 +15,14 @@ mkdir -p dist
 for arch in amd64 arm64; do
 	name=soloist-hub-$ver-linux-$arch
 	d=dist/$name
-	mkdir -p "$d/systemd"
+	mkdir -p "$d/systemd" "$d/container/quadlet"
 	GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -buildid= -X main.release=$ver" -o "$d/soloist-hub" ./cmd/soloist-hub
 	cp deploy/install.sh README.md CHANGELOG.md LICENSE "$d/"
 	cp deploy/systemd/* "$d/systemd/"
-	chmod 755 "$d" "$d/systemd" "$d/soloist-hub" "$d/install.sh"
-	chmod 644 "$d"/*.md "$d/LICENSE" "$d"/systemd/*
+	cp deploy/container/compose.yaml deploy/container/.env.example "$d/container/"
+	cp deploy/container/quadlet/*.container "$d/container/quadlet/"
+	chmod 755 "$d" "$d/systemd" "$d/container" "$d/container/quadlet" "$d/soloist-hub" "$d/install.sh"
+	chmod 644 "$d"/*.md "$d/LICENSE" "$d"/systemd/* "$d"/container/compose.yaml "$d"/container/.env.example "$d"/container/quadlet/*
 	tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner --format=gnu \
 		-C dist -cf - "$name" | gzip -9n >"dist/$name.tar.gz"
 	rm -rf "$d"

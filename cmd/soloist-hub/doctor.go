@@ -49,6 +49,7 @@ func doctor(_ context.Context, args []string, stdout, stderr io.Writer) error {
 	tlsDir := fs.String("tls-dir", defaultTLSDir(), "TLS directory")
 	wsPort := fs.Int("ws-port", 9090, "Soloist WebSocket port")
 	hubPort := fs.Int("hub-port", 8443, "hub HTTPS port")
+	container := fs.Bool("container", os.Getenv("SOLOIST_HUB_CONTAINER") != "", "check the hub container (set by the image)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -68,11 +69,16 @@ func doctor(_ context.Context, args []string, stdout, stderr io.Writer) error {
 		_, _ = fmt.Fprintf(stdout, "%-4s  %-24s %s\n", level, name, msg)
 	}
 	report(okLevel, "version", "soloist-hub "+version())
-	checkGlibc(report)
-	checkUnits(report)
-	checkAppArmor(report, unitDir)
-	checkSandbox(report)
-	checkSoloist(report, hashesLog, filepath.Join(home, ".local", "bin", "soloist"), *soloistDir, now)
+	if *container {
+		// No units or host sandbox to check; Soloist's data dir (and its key) is in the other container.
+		checkSoloist(report, hashesLog, "/opt/soloist/soloist", "", now)
+	} else {
+		checkGlibc(report)
+		checkUnits(report)
+		checkAppArmor(report, unitDir)
+		checkSandbox(report)
+		checkSoloist(report, hashesLog, filepath.Join(home, ".local", "bin", "soloist"), *soloistDir, now)
+	}
 	checkFiles(report, *dbPath, *tlsDir, now)
 	checkPorts(report, *wsPort, *hubPort)
 	if failed > 0 {
@@ -193,6 +199,9 @@ func checkSoloist(report reporter, hashesLog, bin, dataDir string, now time.Time
 		report(okLevel, "soloist binary", "matches soloist-hashes.log")
 	}
 
+	if dataDir == "" {
+		return
+	}
 	key := filepath.Join(dataDir, "credentials", "api_key") // never read, only its mode
 	switch fi, err := os.Stat(key); {
 	case err != nil:
@@ -238,7 +247,8 @@ func loggedHash(hashesLog, name string) string {
 func checkFiles(report reporter, dbPath, tlsDir string, now time.Time) {
 	bad := 0
 	for _, p := range []string{filepath.Dir(dbPath), dbPath, filepath.Join(tlsDir, "ca-key.pem"), filepath.Join(tlsDir, "server-key.pem")} {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		// Regular files and dirs only: the hub container hides ca-key.pem behind /dev/null.
+		if fi, err := os.Stat(p); err == nil && (fi.Mode().IsRegular() || fi.IsDir()) && fi.Mode().Perm()&0o077 != 0 {
 			bad++
 			report(failLevel, "permissions", "other users may read "+p+": chmod "+map[bool]string{true: "700", false: "600"}[fi.IsDir()]+" it")
 		}

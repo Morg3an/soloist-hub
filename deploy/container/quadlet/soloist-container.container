@@ -1,0 +1,38 @@
+# Rootless Podman alternative to compose.yaml (README, "Run with Docker or Podman"):
+#   install -m 644 deploy/container/quadlet/*.container ~/.config/containers/systemd/
+#   systemctl --user daemon-reload && systemctl --user start soloist-hub-container
+# Named *-container so they never clash with the systemd install's soloist(-hub).service.
+# Hardening rationale: docs/security.md §6, "Containers".
+[Unit]
+Description=Spotify Soloist in a container (WebSocket on loopback only)
+After=pipewire.service
+
+[Container]
+Image=ghcr.io/morg3an/soloist-hub:1.1.0
+# Host network: Spotify Connect finds Soloist over mDNS. Never -w anything but 127.0.0.1.
+Network=host
+UserNS=keep-id
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=256
+# Your Soloist download (never in the image); z/Z: SELinux labels, ignored elsewhere.
+Volume=%h/.local/bin/soloist:/opt/soloist/soloist:ro,z
+Volume=%h/.local/share/soloist:/data/soloist:Z
+Volume=%h/.cache/soloist:/cache/soloist:Z
+# Sound: the Pulse socket, which Soloist uses for output (PipeWire provides it too).
+Volume=%t/pulse/native:/run/pulse/native
+# Not SELinux-confined: a confined container can't connect to the sound server's socket
+# (even relabeled). The same as the systemd unit, which runs unconfined too.
+SecurityLabelDisable=true
+# Device name = hostname. Never -k: the key is stored once with setup-api-key.
+Exec=/opt/soloist/soloist -n %H -w 127.0.0.1:9090
+
+[Service]
+Restart=on-failure
+RestartSec=5
+# 10 = expired build, 1 = bad args / no API key: a restart can't fix either.
+RestartPreventExitStatus=1 10
+
+[Install]
+WantedBy=default.target
