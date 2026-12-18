@@ -23,6 +23,7 @@ commands:
   stats top [-days 30]    top tracks and artists
   data export [-format csv|json]
   data purge -yes         delete all listening history
+  version                 print the hub's version
 `
 
 func main() {
@@ -51,6 +52,8 @@ func main() {
 		err = token(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "pair":
 		err = pair(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "version":
+		fmt.Println(version())
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

@@ -10,8 +10,10 @@ export PATH := $(shell GOTOOLCHAIN=auto $(GO) env GOROOT)/bin:$(shell $(GO) env 
 
 .PHONY: build web fake-soloist dev e2e test lint sec tools deps-update
 
+# VERSION: the release tag (set by the release workflow); empty shows the git revision.
+VERSION ?=
 build: web
-	CGO_ENABLED=0 $(GO) build -trimpath -o bin/soloist-hub ./cmd/soloist-hub
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-X main.release=$(VERSION)" -o bin/soloist-hub ./cmd/soloist-hub
 
 # The dashboard, embedded by the Go build (web/embed.go). Bun version: web/.bun-version.
 web:

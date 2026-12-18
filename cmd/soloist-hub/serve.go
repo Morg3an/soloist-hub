@@ -159,8 +159,14 @@ func listenAddrs(list string) (addrs []string, port string, err error) {
 	return addrs, port, nil
 }
 
-// version is the git revision the binary was built from, or "dev".
+// release is the release tag, set by the release build: -ldflags "-X main.release=v1.0.0".
+var release string
+
+// version is the release tag, else the git revision the binary was built from, else "dev".
 func version() string {
+	if release != "" {
+		return release
+	}
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

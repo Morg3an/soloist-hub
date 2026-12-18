@@ -148,3 +148,14 @@ func TestSpotifyNeedsClientIDAndKey(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionPrefersRelease(t *testing.T) {
+	if v := version(); v == "" {
+		t.Fatal("empty version without a release tag")
+	}
+	release = "v1.0.0"
+	t.Cleanup(func() { release = "" })
+	if v := version(); v != "v1.0.0" {
+		t.Fatalf("version %q, want the release tag", v)
+	}
+}
