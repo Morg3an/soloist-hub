@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -192,5 +193,37 @@ func TestOverview(t *testing.T) {
 	one, err := s.Overview(ctx, 1, now, loc)
 	if err != nil || len(one.Daily) != 1 || one.Plays != 1 {
 		t.Fatalf("one day: %+v %v", one, err)
+	}
+}
+
+// Two processes opening a database that needs migrating (CLI + restarted hub after an
+// upgrade) must both succeed: the second sees the first's migration and skips it.
+func TestConcurrentOpenMigratesOnce(t *testing.T) {
+	for range 20 {
+		path := filepath.Join(t.TempDir(), "hub.db")
+		// An existing WAL database behind on migrations, as after an upgrade.
+		old, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)")
+		if err == nil {
+			err = old.Ping()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = old.Close()
+		errs := make(chan error, 4)
+		for range 4 {
+			go func() {
+				s, err := Open(context.Background(), path)
+				if err == nil {
+					err = s.Close()
+				}
+				errs <- err
+			}()
+		}
+		for range 4 {
+			if err := <-errs; err != nil {
+				t.Fatalf("concurrent open: %v", err)
+			}
+		}
 	}
 }
