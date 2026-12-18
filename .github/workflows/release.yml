@@ -1,0 +1,63 @@
+name: release
+
+# Pushing a tag vX.Y.Z publishes that release: reproducible tarballs (checked by building
+# twice), SHA256SUMS, an SBOM scanned by Grype, cosign keyless signatures and GitHub build
+# provenance. Verify steps: README, "Verify a download".
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release and upload its files
+      id-token: write # GitHub's OIDC token: cosign keyless signing and build provenance
+      attestations: write # store the build provenance
+    env:
+      VERSION: ${{ github.ref_name }} # only ever used quoted; tools/release.sh checks its format
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/.bun-version
+          no-cache: true
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build twice; the tarballs must be identical
+        run: |
+          make release VERSION="$VERSION"
+          cp dist/SHA256SUMS "$RUNNER_TEMP/first"
+          make release VERSION="$VERSION"
+          diff "$RUNNER_TEMP/first" dist/SHA256SUMS
+      - run: make test # after the build: it installs the dashboard's packages
+      - run: tools/install-release-tools.sh signing # syft, grype, cosign at tools/versions.env, checksum-verified
+      - name: SBOM (Go modules and the dashboard's runtime packages) and its vulnerability scan
+        run: |
+          syft scan dir:. --exclude './web/node_modules/**' --exclude './dist/**' --exclude './bin/**' \
+            --exclude './.github/**' -o spdx-json="dist/soloist-hub-$VERSION.spdx.json"
+          grype "sbom:dist/soloist-hub-$VERSION.spdx.json" --fail-on high
+      - name: Sign every file (cosign keyless, recorded in Sigstore's public log)
+        working-directory: dist
+        run: |
+          for f in *.tar.gz SHA256SUMS *.spdx.json; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat "docs/releases/$VERSION.md" CHANGELOG.md >"$RUNNER_TEMP/notes.md"
+          gh release create "$VERSION" --verify-tag --title "soloist-hub $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" dist/*
