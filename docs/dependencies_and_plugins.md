@@ -99,8 +99,9 @@ Bun **does not run dependency lifecycle scripts** (`postinstall` etc.) unless th
 | **ClamAV** (`clamscan`) | malware in downloaded artefacts (Soloist archives, release tarballs) | Soloist update routine, release job |
 | **zizmor** | insecure GitHub Actions workflows (injection, over-broad permissions, unpinned actions) | CI (planned, not wired in yet) |
 | **OpenSSF Scorecard** | repo security posture | weekly |
-| **Syft** → **Grype** | SBOM (SPDX/CycloneDX) + vuln scan of the shipped binary | release |
-| **cosign** (keyless) + SLSA provenance | signed release artefacts users can verify | release |
+| **Syft** → **Grype** | SPDX SBOM of what ships (Go modules + the dashboard's runtime packages from `bun.lock`), scanned with `--fail-on high` | release workflow |
+| **cosign** (keyless) | signs every release file; the signature names the workflow and tag, recorded in Sigstore's public log | release workflow |
+| **actions/attest-build-provenance** | GitHub build provenance for the tarballs (`gh attestation verify`) | release workflow, pinned by SHA |
 
 Fedora install:
 ```bash
@@ -115,8 +116,8 @@ pipx install semgrep zizmor
 bun add -g @socketsecurity/cli
 # golangci-lint, trivy, semgrep: ./tools/install-release-tools.sh (run by `make tools` and CI;
 # checksum-verified release archives, versions from tools/versions.env).
-# syft, grype, cosign (M6): install from their official GitHub releases and verify
-# checksums/signatures (cosign verify-blob) before putting them on PATH.
+# syft, grype, cosign: ./tools/install-release-tools.sh signing (the release workflow; checksum-
+# verified release files, versions from tools/versions.env, each at least 7 days old when pinned).
 ```
 Dev-tool versions are pinned in `tools/versions.env` and bumped by Renovate like everything else.
 

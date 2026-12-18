@@ -116,7 +116,7 @@ clamscan --infected soloist_release_x86_64.tar.gz
 tar -xzf soloist_release_x86_64.tar.gz && file soloist   # ELF 64-bit x86-64
 ./soloist --version                                       # note build timestamp; log the binary's sha256 too
 ```
-`soloist-hub doctor` (M6) will re-check: binary hash vs log, version, days to expiry.
+`soloist-hub doctor` re-checks the binary's hash against the log and the days to expiry; `soloist-hub-expiry.timer` notifies (notify-send) 14 days ahead, then daily from 3 days.
 
 ### Sandboxed user units (`deploy/systemd/`)
 Both units run with (see the files for the exact lines):
@@ -125,6 +125,8 @@ Both units run with (see the files for the exact lines):
 - **Syscalls and sockets:** `SystemCallFilter=@system-service` (EPERM, not kill), `SystemCallArchitectures=native`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` (+ `AF_NETLINK` for Soloist's zeroconf interface list).
 - **Soloist only:** `RestartPreventExitStatus=1 10` (10 expired build, 1 bad args/locked: stop, don't loop); no `-k`, the key is stored via `setup-api-key`. Not set, so audio keeps working: `RestrictRealtime` (audio threads may use realtime priority), `ProcSubset=pid` (audio libraries read `/proc/cpuinfo`), `MemoryDenyWriteExecute` (closed binary, untested).
 - **Hub only:** `InaccessiblePaths=` on `tls/ca-key.pem` (serve never needs the CA key, so a compromised hub can't mint certificates a phone trusts; `cert init` runs outside the unit), plus `RestrictRealtime`, `ProcSubset=pid`, `MemoryDenyWriteExecute=yes` (a static Go binary needs no W+X memory) and `SystemCallFilter=~@privileged @resources`.
+
+- **Expiry check** (`soloist-hub-expiry.service`, a oneshot run by its timer): `NoNewPrivileges`, `ProtectSystem=strict` with one writable path (the hub's data dir, for its state file), `RestrictAddressFamilies=AF_UNIX` (only the session bus, for `notify-send`), the `@system-service` syscall filter. It needs the session bus in `/run/user`, so no `ProtectHome`, and it has no capability-dropping settings, so it runs on Ubuntu unchanged.
 
 `systemd-analyze --user security` (lower is better): soloist 1.5, soloist-hub 1.1 (both were ~8 before 2026-12-15). Re-check after editing a unit; a release must not score worse.
 
@@ -175,6 +177,8 @@ See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `
 - [ ] CSP / cookie flags / Host allowlist verified with an automated test
 - [ ] New endpoints have scope + rate limit + audit + tests for 401/403/429
 - [ ] Threat model updated if a new boundary, asset or dependency was added
+- [ ] Release workflow green: identical tarballs from two builds, Grype clean on the SBOM, every file cosign-signed with build provenance
+- [ ] `soloist-hub doctor` clean on a fresh install from the tarball (Fedora; Ubuntu shows the reduced-sandbox warning)
 
 ## 12. Reporting
 Private repo: issues labelled `security`. If public later: `SECURITY.md` with a private contact and 90-day disclosure window.

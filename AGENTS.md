@@ -28,6 +28,7 @@ make sec          # govulncheck, gosec, osv-scanner, semgrep, trivy fs, gitleaks
 make deps-update  # see docs/dependencies_and_plugins.md
 make tools        # install pinned dev tools from tools/versions.env (also used by CI)
 make fake-soloist # start the fake Soloist WS for local work without Spotify
+make release VERSION=v1.2.3  # reproducible tarballs + SHA256SUMS in dist/ (a vX.Y.Z tag runs .github/workflows/release.yml)
 ```
 `make test` needs gcc (`-race` requires cgo); `make e2e` needs Firefox.
 A change is **not done** until `make lint test sec` passes.

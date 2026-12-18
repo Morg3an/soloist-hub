@@ -17,7 +17,7 @@ it, and everything else talks to soloist-hub.
 | M3 Gateway | done | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
 | M4 Dashboard | done | Embedded web dashboard (desktop, phone-width ready) |
 | M5 Search & text control | done | "play <album>", "queue <track>" via the Spotify Web API |
-| M6 Hardening & release | in progress | `doctor`, expiry alerts, install script, signed v1.0.0 release |
+| M6 Hardening & release | done | `doctor`, expiry alerts, install script, signed v1.0.0 release |
 
 Details: [`docs/milestones.md`](docs/milestones.md).
 
@@ -26,7 +26,7 @@ Details: [`docs/milestones.md`](docs/milestones.md).
 ```
 Spotify apps ──Connect──► soloist (daemon) ◄──ws://127.0.0.1:9090── soloist-hub ──► hub.db
                               │                                        │
-                              └─► PipeWire ─► speakers                  └─► CLI, HTTPS API :8443 (dashboard in M4)
+                              └─► PipeWire ─► speakers                  └─► CLI, HTTPS API + dashboard :8443
 ```
 
 - Soloist's WebSocket is bound to **loopback only**; the hub refuses any non-loopback address.
@@ -36,14 +36,69 @@ Spotify apps ──Connect──► soloist (daemon) ◄──ws://127.0.0.1:909
 
 Read [`docs/architecture.md`](docs/architecture.md) and [`docs/security.md`](docs/security.md) for the full design and threat model.
 
-## Requirements
+## Supported systems
 
-- Linux x86_64 (developed on Fedora), PipeWire, systemd user session
-- Spotify Premium and a Soloist build + API key from developer.spotify.com (builds expire after 90 days)
-- Go 1.27 (any Go ≥ 1.21 fetches the pinned toolchain from `go.mod`; on Fedora `sudo dnf install golang`)
+Linux on x86_64 or arm64 with systemd user services. Soloist itself needs **glibc 2.38 or
+newer**; the hub is one static binary and runs anywhere.
+
+| Distro | Sandbox |
+|---|---|
+| Fedora 39+ | full |
+| Debian 13 (trixie)+, Raspberry Pi OS based on it | full |
+| Arch, Manjaro, EndeavourOS, CachyOS | full |
+| openSUSE Tumbleweed, Leap 16 | full |
+| RHEL 10, AlmaLinux 10, Rocky 10, CentOS Stream 10 | full (servers: set up PipeWire for audio) |
+| Ubuntu 24.04+, Linux Mint 22+, Pop!_OS 24.04+, elementary OS 8+, Zorin OS 18+ | reduced: Ubuntu's AppArmor blocks the filesystem sandbox of user services; `install.sh` adds a drop-in so the units start, the syscall filter and `NoNewPrivileges` still apply ([`docs/security.md` §6](docs/security.md)) |
+
+Not supported: Ubuntu 22.04 and Debian 12 (glibc too old for Soloist), Alpine (musl), systems
+without systemd, NixOS (Soloist needs `nix-ld`).
+
+You also need Spotify Premium and a Soloist build + API key from developer.spotify.com (builds
+expire after 90 days; the hub warns you 14 days ahead).
+
+## Install a release
+
+Download `soloist-hub-<version>-linux-<amd64|arm64>.tar.gz` and `SHA256SUMS` from the
+[latest release](https://github.com/Morg3an/soloist-hub/releases/latest), verify them (below),
+then:
+
+```bash
+tar -xzf soloist-hub-v1.0.0-linux-amd64.tar.gz && cd soloist-hub-v1.0.0-linux-amd64
+./install.sh                 # no root: ~/.local/bin, ~/.config/systemd/user; also upgrades in place
+soloist-hub doctor           # checks everything, says what to fix
+```
+
+`install.sh` installs the binary and the user units (hub, Soloist, a daily expiry check),
+creates the hub's certificate and starts the hub. It never downloads Soloist: install it as
+in step 1 below, store the API key, log its hashes, then `systemctl --user enable --now soloist`.
+Remove it with `./install.sh --uninstall` (keeps your history, keys and certificates in
+`~/.local/share/soloist-hub`).
+
+### Verify a download
+
+Every file is signed with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+by this repo's release workflow (keyless: no key to steal, the signature names the workflow
+and tag) and has GitHub build provenance:
+
+```bash
+V=v1.0.0; F=soloist-hub-$V-linux-amd64.tar.gz
+sha256sum -c --ignore-missing SHA256SUMS
+cosign verify-blob "$F" --bundle "$F.sigstore.json" \
+  --certificate-identity "https://github.com/Morg3an/soloist-hub/.github/workflows/release.yml@refs/tags/$V" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify "$F" --repo Morg3an/soloist-hub     # optional, with the GitHub CLI
+```
+
+The release also has an SBOM (`soloist-hub-<version>.spdx.json`, scanned with Grype before
+publishing), and the build is reproducible: `make release VERSION=v1.0.0` on the tagged commit
+gives the same `SHA256SUMS`.
+
+## Build from source
+
+- Go 1.27 (any Go ≥ 1.21 fetches the pinned toolchain from `go.mod`; on Fedora `sudo dnf install golang`), Bun (`web/.bun-version`)
 - gcc, only for `make test` (the race detector needs cgo)
 
-## Setup
+Steps 1, 3 and 4 also apply to a release install; step 2 is what `install.sh` does for you.
 
 ### 1. Soloist
 
@@ -64,7 +119,8 @@ soloist setup-api-key            # paste the key, press Enter
 chmod 600 ~/.local/share/soloist/credentials/api_key
 ```
 
-Run it as a sandboxed user service with the WebSocket on `127.0.0.1:9090`:
+Run it as a sandboxed user service with the WebSocket on `127.0.0.1:9090` (after `install.sh`
+the unit is already there: just `systemctl --user enable --now soloist`):
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -125,8 +181,9 @@ internet ([`docs/security.md` §5](docs/security.md)).
 Search and text commands use the Spotify Web API with your account. Create a Spotify app at
 <https://developer.spotify.com/dashboard> with the redirect URI
 `https://127.0.0.1:8443/oauth/callback` and put its Client ID in `.env` at the repo root
-(`SPOTIFY_APP_CLIENT_ID=…`, gitignored). No client secret is used. Then make the hub a key for
-the refresh token, sealed by systemd, and hand both to the service in a drop-in:
+(`SPOTIFY_APP_CLIENT_ID=…`, gitignored), or for a release install in the shell:
+`echo 'SPOTIFY_APP_CLIENT_ID=<your Client ID>' > .env`. No client secret is used. Then make the
+hub a key for the refresh token, sealed by systemd, and hand both to the service in a drop-in:
 
 ```bash
 install -d -m 700 ~/.config/soloist-hub
@@ -148,6 +205,7 @@ soloist-hub stats top -days 30         # top tracks and artists
 soloist-hub data export -format csv > history.csv   # or -format json
 soloist-hub data purge -yes            # delete all listening history
 soloist-hub version                    # release tag, or git revision for your own builds
+soloist-hub doctor                     # check the install: ok / warn / FAIL with the fix, exit 1 on FAIL
 
 soloist-hub token create -name phone -scopes read,control   # prints the token once
 soloist-hub token list

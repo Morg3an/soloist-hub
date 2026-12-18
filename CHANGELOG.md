@@ -1,6 +1,11 @@
 # Changelog
 
-## M6 — Hardening & release (in progress)
+## M6 — Hardening & release (v1.0.0)
+- Release: `make release VERSION=vX.Y.Z` builds reproducible tarballs for x86_64 and arm64 (binary, `install.sh`, systemd units, README, CHANGELOG, LICENSE) and `SHA256SUMS`. A `vX.Y.Z` tag runs `.github/workflows/release.yml`: build twice and compare, tests, SPDX SBOM (Syft) scanned by Grype, cosign keyless signatures on every file, GitHub build provenance, then the GitHub release.
+- `install.sh`: no root; installs or upgrades the binary and user units, creates the certificate, starts the hub, adds the Ubuntu AppArmor drop-in only where needed; `--uninstall` keeps your data.
+- `soloist-hub doctor`: glibc, units, sandbox and exposure scores, Soloist build expiry, binary hash vs `soloist-hashes.log`, API key, file permissions, certificate, and that Soloist's WebSocket listens on loopback only. Report only; exit 1 on a failure.
+- Expiry alerts: `soloist-hub-expiry.timer` runs `soloist-hub expiry-alert` daily and after login: a desktop notification 14 days before the build expires, then daily from 3 days, never twice a day.
+- MIT license.
 - `soloist-hub version`; release builds report their tag (`make build VERSION=v1.0.0`), others the git revision.
 - `data purge` now writes an audit entry (`plays` deleted), like the other CLI writes.
 - Checked in VMs: Debian 13 runs both units with the full sandbox. Ubuntu 24.04's AppArmor stops them (`218/CAPABILITIES`), so `deploy/systemd/apparmor-userns.conf` lets them start there with a reduced sandbox (docs/security.md §6).
