@@ -101,7 +101,8 @@ Bun **does not run dependency lifecycle scripts** (`postinstall` etc.) unless th
 | **OpenSSF Scorecard** | repo security posture | weekly |
 | **Syft** → **Grype** | SPDX SBOM of what ships (Go modules + the dashboard's runtime packages from `bun.lock`), scanned with `--fail-on high` | release workflow |
 | **cosign** (keyless) | signs every release file; the signature names the workflow and tag, recorded in Sigstore's public log | release workflow |
-| **actions/attest-build-provenance** | GitHub build provenance for the tarballs (`gh attestation verify`) | release workflow, pinned by SHA |
+| **actions/attest-build-provenance** | GitHub build provenance for the tarballs and the image (`gh attestation verify`) | release workflow, pinned by SHA |
+| **Container image base**: `debian:trixie-slim` (digest-pinned, Renovate) + Debian's `ca-certificates`, `libatomic1`, `libpulse0`, `libpipewire-0.3-0t64` | runtime for your own Soloist binary (glibc 2.38+, its audio libraries) and the hub; no new Go or npm dependency. Same image scanned with Grype (`--only-fixed --fail-on high`), signed with cosign, SBOM attached | `deploy/container/Dockerfile`, release workflow |
 
 Fedora install:
 ```bash
@@ -152,7 +153,7 @@ make lint test sec
 ## 6. CI plugins (GitHub Actions)
 - `actions/checkout`, `actions/setup-go`, `oven-sh/setup-bun` — **pinned by full commit SHA**, Renovate keeps them current.
 - `github/codeql-action` (Go + JS/TS) for extra SAST.
-- Workflow `permissions: {}` at top, grant per job (`contents: read` default; `id-token: write` only on release for cosign).
+- Workflow `permissions: {}` at top, grant per job (`contents: read` default; `id-token: write` only on release for cosign; `packages: write` only on the release's image jobs, for ghcr.io).
 - `step-security/harden-runner` in audit mode to log egress from CI jobs.
 
 ## 7. Editor / local plugins (recommended)

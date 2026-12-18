@@ -165,6 +165,20 @@ Moved to v1.1: mTLS client certs (`cert issue|revoke`, required for admin over L
 
 ---
 
+## v1.1 — Container image, mTLS
+Container image (decided 2026-12-18; built, not released):
+- One Debian 13 slim image, two containers on the host's network (Spotify Connect needs mDNS): Soloist from the user's own mounted binary, never in the image, and the hub. Pulse socket for sound. Compose for Docker, Quadlet units for rootless Podman. Linux only.
+- GHCR, amd64 and arm64 built on native runners from the published tarball; cosign keyless, provenance, SBOM, Grype (fixable high fails).
+- Expiry: the hub's health check is `doctor` (container mode); no desktop notifications from containers.
+- Checks: Docker and rootless Podman on Fedora (fake Soloist; real Soloist starts), CI compose smoke test.
+
+Still to do: mTLS client certs (`cert issue|revoke`, required for admin over LAN), demo GIF and write-up.
+
+Exit criteria
+- `v1.1.0` tagged; image verifies with `cosign verify`; compose and Quadlet installs work from the README
+
+---
+
 ## Stretch / future
 | Idea | Notes |
 |---|---|

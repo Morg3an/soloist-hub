@@ -135,6 +135,15 @@ Both units run with (see the files for the exact lines):
 - Lost on Ubuntu: the filesystem sandbox (`ProtectHome`, `ProtectSystem`, `BindPaths`, `PrivateTmp`, `ProtectProc`, and `InaccessiblePaths` on `ca-key.pem`). A compromised hub or Soloist can read everything the user can, including the CA key (still name-constrained to private names, see §4 mTLS).
 - Debian 13 (checked the same day), Fedora and Arch have no such restriction and keep the full sandbox. Turning the sysctl off restores it but weakens every program on the machine; this project doesn't recommend it.
 
+### Containers (`deploy/container/`)
+
+The same split as the units: two containers from one image (`deploy/container/Dockerfile`), each seeing only its own files. Rule 6 holds: the image never contains Soloist, you mount your own verified download.
+- Both containers run as your uid (compose `user:`, Podman `UserNS=keep-id`) with a read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, the runtime's default seccomp profile, a tmpfs `/tmp` and at most 256 processes. On SELinux hosts, `z`/`Z` relabels the mounted paths so the hub and `setup` containers stay confined (`container_t`). Compose's long volume syntax silently drops the relabel, so the mounts use the short form. The Soloist container runs with `label=disable`: a confined container can't connect to the desktop's sound server socket, even relabeled (checked on Fedora 2026-12-18). That matches the systemd unit, because user services run as `unconfined_t`. Soloist reaches the socket through `PULSE_SERVER`, without `XDG_RUNTIME_DIR`, because libpulse refuses a runtime dir that isn't owned by the run-time uid.
+- Soloist sees its binary (read-only), its data and cache dirs and the Pulse socket. The hub sees its data dir with `ca-key.pem` replaced by `/dev/null` (the units' `InaccessiblePaths`), plus the Soloist binary read-only, so `doctor` can hash it. A one-shot `setup` container, the only one that sees the CA key, creates the certificate.
+- Host network, because Spotify Connect finds Soloist over mDNS. The WebSocket binds the host's `127.0.0.1`, the same exposure as the units (R1). The hub's health check is `soloist-hub doctor`, which fails if port 9090 listens anywhere else or the build has expired.
+- Weaker than the units: no `RestrictAddressFamilies`, `SystemCallFilter=@system-service` (the default seccomp profile allows more), `ProtectProc` or `MemoryDenyWriteExecute`. Stronger than Ubuntu's reduced sandbox: the filesystem isolation applies there too. Docker's daemon runs as root, and anyone in the `docker` group is effectively root. Rootless Podman with the Quadlet units avoids both.
+- Image: Debian 13 slim pinned by digest (Renovate), with Debian security updates applied at build time. The hub binary is copied unchanged from the signed tarball. The release workflow scans the image with Grype (a fixable high fails it), signs it keyless and attaches an SBOM and build provenance.
+
 Store the API key once (Soloist ≥ 1.4; it reads stdin without echo and needs the data dir unlocked):
 ```bash
 install -d -m 700 ~/.local/share/soloist ~/.cache/soloist ~/.local/share/soloist-hub   # also needed before first start: BindPaths must exist
@@ -179,6 +188,8 @@ See `dependencies_and_plugins.md`. Summary: minimal deps, lockfiles committed, `
 - [ ] Threat model updated if a new boundary, asset or dependency was added
 - [ ] Release workflow green: identical tarballs from two builds, Grype clean on the SBOM, every file cosign-signed with build provenance
 - [ ] `soloist-hub doctor` clean on a fresh install from the tarball (Fedora; Ubuntu shows the reduced-sandbox warning)
+- [ ] Container job green (`tools/container-smoke.sh`); the release's image Grype-clean, signed, with SBOM and provenance
+- [ ] GHCR package `soloist-hub` public (first release only: GitHub creates it private), so `docker pull` works without logging in
 
 ## 12. Reporting
 Private repo: issues labelled `security`. If public later: `SECURITY.md` with a private contact and 90-day disclosure window.

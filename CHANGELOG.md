@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.0 (unreleased)
+- Container image `ghcr.io/morg3an/soloist-hub` (amd64, arm64): one Debian 13 image runs as two containers on the host's network, Soloist from your own mounted download and the hub. `deploy/container/compose.yaml` for Docker and Quadlet units for rootless Podman, both in the release tarball. Brings its own glibc, so Soloist also runs on Ubuntu 22.04 and Debian 12. The release workflow builds it natively per CPU from the published tarball, scans it with Grype, signs it with cosign, and attaches the SBOM and build provenance. The hub's health check is `doctor`.
+- `doctor` has a container mode (set by the image) that skips the host checks (units, glibc, AppArmor, sandbox score).
+- CI runs the compose file with the fake Soloist (`tools/container-smoke.sh`).
+- Releases are drafted first and published only after the image is built, scanned and signed, so a release never points at a missing image.
+- Fix: a Soloist reply that arrives after its command timed out no longer counts as the next command's answer (the next command waits one more timeout instead).
+- The Podman hub unit doesn't start before `cert init` has run (Podman would otherwise create `tls/` as a container user, which `cert init` can't write to).
+
 ## M6 — Hardening & release (v1.0.0)
 - Release: `make release VERSION=vX.Y.Z` builds reproducible tarballs for x86_64 and arm64 (binary, `install.sh`, systemd units, README, CHANGELOG, LICENSE) and `SHA256SUMS`. A `vX.Y.Z` tag runs `.github/workflows/release.yml`: build twice and compare, tests, SPDX SBOM (Syft) scanned by Grype, cosign keyless signatures on every file, GitHub build provenance, then the GitHub release.
 - `install.sh`: no root; installs or upgrades the binary and user units, creates the certificate, starts the hub, adds the Ubuntu AppArmor drop-in only where needed; `--uninstall` keeps your data.

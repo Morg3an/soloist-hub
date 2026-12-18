@@ -29,6 +29,7 @@ make deps-update  # see docs/dependencies_and_plugins.md
 make tools        # install pinned dev tools from tools/versions.env (also used by CI)
 make fake-soloist # start the fake Soloist WS for local work without Spotify
 make release VERSION=v1.2.3  # reproducible tarballs + SHA256SUMS in dist/ (a vX.Y.Z tag runs .github/workflows/release.yml)
+make image VERSION=v1.2.3    # container image from that tarball; tools/container-smoke.sh IMAGE tests compose with the fake Soloist
 ```
 `make test` needs gcc (`-race` requires cgo); `make e2e` needs Firefox.
 A change is **not done** until `make lint test sec` passes.
@@ -50,6 +51,7 @@ internal/intent/      text → command grammar
 internal/health/      Soloist health & build expiry
 web/                  Svelte dashboard
 deploy/systemd/       user units (installed by symlink into ~/.config/systemd/user/)
+deploy/container/     Dockerfile (one image, hub + Soloist runtime), compose.yaml, Quadlet units
 docs/                 architecture, security, ui, milestones, dependencies
 tools/versions.env    pinned dev-tool versions (Renovate regex manager)
 .github/workflows/    CI (actions pinned by SHA, permissions: {} at top)

@@ -50,8 +50,9 @@ newer**; the hub is one static binary and runs anywhere.
 | RHEL 10, AlmaLinux 10, Rocky 10, CentOS Stream 10 | full (servers: set up PipeWire for audio) |
 | Ubuntu 24.04+, Linux Mint 22+, Pop!_OS 24.04+, elementary OS 8+, Zorin OS 18+ | reduced: Ubuntu's AppArmor blocks the filesystem sandbox of user services; `install.sh` adds a drop-in so the units start, the syscall filter and `NoNewPrivileges` still apply ([`docs/security.md` §6](docs/security.md)) |
 
-Not supported: Ubuntu 22.04 and Debian 12 (glibc too old for Soloist), Alpine (musl), systems
-without systemd, NixOS (Soloist needs `nix-ld`).
+Not supported natively: Ubuntu 22.04 and Debian 12 (glibc too old for Soloist), Alpine (musl),
+systems without systemd, NixOS (Soloist needs `nix-ld`). On those, use the
+[container image](#run-with-docker-or-podman): it brings its own glibc.
 
 You also need Spotify Premium and a Soloist build + API key from developer.spotify.com (builds
 expire after 90 days; the hub warns you 14 days ahead).
@@ -92,6 +93,57 @@ gh attestation verify "$F" --repo Morg3an/soloist-hub     # optional, with the G
 The release also has an SBOM (`soloist-hub-<version>.spdx.json`, scanned with Grype before
 publishing), and the build is reproducible: `make release VERSION=v1.0.0` on the tagged commit
 gives the same `SHA256SUMS`.
+
+## Run with Docker or Podman
+
+The image `ghcr.io/morg3an/soloist-hub:<version>` (amd64, arm64) runs as two containers on
+the host's network, like the units: Soloist (your own download, mounted read-only, never in
+the image) with its WebSocket on `127.0.0.1:9090`, and the hub on `https://127.0.0.1:8443`.
+It brings its own glibc, so Soloist runs on any recent Linux, including Ubuntu 22.04 and
+Debian 12. You need Docker with compose, or rootless Podman, and a desktop session with
+PipeWire or PulseAudio. Use either this or `install.sh`, not both: they use the same ports.
+
+1. Install Soloist as in [step 1](#1-soloist) (developer.spotify.com only, verified, at
+   `~/.local/bin/soloist`, hashes logged) and create the folders. **Do this first**: Docker
+   turns a missing mount source into an empty folder owned by root.
+   ```bash
+   install -d -m 700 ~/.local/share/soloist ~/.cache/soloist ~/.local/share/soloist-hub
+   ```
+2. In the `container/` folder of the release tarball:
+   ```bash
+   cp .env.example .env    # set UID and GID (id -u, id -g) and DEVICE_NAME
+   docker compose run --rm soloist /opt/soloist/soloist setup-api-key   # paste the key
+   docker compose up -d    # first start also creates the hub's CA and certificate
+   docker compose run --rm setup soloist-hub pair -scopes read,control,volume
+   docker compose ps       # the hub shows (healthy) once `soloist-hub doctor` passes
+   ```
+   Rootless Podman instead, with the Quadlet units that start at login:
+   ```bash
+   I=ghcr.io/morg3an/soloist-hub:1.1.0
+   podman run --rm -it --userns keep-id -v ~/.local/bin/soloist:/opt/soloist/soloist:ro,z \
+     -v ~/.local/share/soloist:/data/soloist:Z "$I" /opt/soloist/soloist setup-api-key
+   podman run --rm --userns keep-id -v ~/.local/share/soloist-hub:/data/soloist-hub:z "$I" soloist-hub cert init
+   install -D -m 644 -t ~/.config/containers/systemd quadlet/*.container
+   systemctl --user daemon-reload && systemctl --user start soloist-hub-container
+   ```
+3. Trust `~/.local/share/soloist-hub/tls/ca.pem` and open the dashboard, as with `install.sh`.
+
+The hub turns unhealthy when the Soloist build has expired (the dashboard warns 14 days
+ahead). After installing a new build at the same path, recreate both containers:
+`docker compose up -d --force-recreate` (or restart the Quadlet units). A file mount keeps
+the old file otherwise. For LAN access run `cert init -host <LAN IP>` the same way and add
+`-listen 127.0.0.1:8443,<LAN IP>:8443` to the hub's command (a `compose.override.yaml`, or a
+drop-in for the Quadlet unit). Then restart the hub, which reads its certificate only at start:
+`docker compose up -d --force-recreate hub`, or `systemctl --user restart soloist-hub-container`. Spotify search isn't wired up in the containers yet.
+
+Verify the image (keyless signature, SBOM and build provenance are attached to it):
+
+```bash
+cosign verify ghcr.io/morg3an/soloist-hub:1.1.0 \
+  --certificate-identity "https://github.com/Morg3an/soloist-hub/.github/workflows/release.yml@refs/tags/v1.1.0" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/morg3an/soloist-hub:1.1.0 --repo Morg3an/soloist-hub
+```
 
 ## Build from source
 
