@@ -143,7 +143,7 @@ Exit criteria
 
 ## M6 — Hardening & release (≈ 1 week)
 
-Status (2026-12-18): built and checked; exit criteria wait for the `v1.0.0` tag. Audit: no finding scored 7+; fixed 3 smaller ones. Real-systemd VMs: Debian 13 full sandbox; Ubuntu 24.04 needs `apparmor-userns.conf` (reduced sandbox). `install.sh` + `doctor` + the hub passed in containers of Fedora 39/45, Ubuntu 24.04, Debian 13, Arch, openSUSE Tumbleweed/Leap 16, AlmaLinux/Rocky/CentOS Stream 10. Local release build reproducible (two builds, same SHA256SUMS); SBOM Grype-clean. arm64: built, not run on hardware.
+Status (2026-12-18): `v1.0.0` released and verified (cosign signatures, build provenance, a clean-clone rebuild with identical `SHA256SUMS`). Open: the fresh-install check. Audit: no finding scored 7+; fixed 3 smaller ones. Real-systemd VMs: Debian 13 full sandbox; Ubuntu 24.04 needs `apparmor-userns.conf` (reduced sandbox). `install.sh` + `doctor` + the hub passed in containers of Fedora 39/45, Ubuntu 24.04, Debian 13, Arch, openSUSE Tumbleweed/Leap 16, AlmaLinux/Rocky/CentOS Stream 10. Local release build reproducible (two builds, same SHA256SUMS); SBOM Grype-clean. arm64: built, not run on hardware.
 
 Deliverables (v1.0.0)
 - Audit of the whole repo; every finding scored 7+ (of 10) fixed before release

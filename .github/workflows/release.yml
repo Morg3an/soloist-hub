@@ -35,8 +35,9 @@ jobs:
           bun-version-file: web/.bun-version
           no-cache: true
       - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: compose.yaml and the Quadlet units use this version's image
+      - name: Release notes exist; compose.yaml and the Quadlet units use this version's image
         run: |
+          test -f "docs/releases/$VERSION.md" || { echo "write docs/releases/$VERSION.md first" >&2; exit 1; }
           # grep -L: exit 1 = every file names the tag; 0 = some don't (listed); 2 = a file is missing.
           rc=0; missing=$(grep -LE "ghcr.io/morg3an/soloist-hub:${VERSION#v}\}?\$" deploy/container/compose.yaml deploy/container/quadlet/*.container) || rc=$?
           [ "$rc" -eq 1 ] || { echo "set the image tag to ${VERSION#v} in: ${missing:-(a file is missing)}" >&2; exit 1; }
