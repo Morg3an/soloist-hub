@@ -3,6 +3,7 @@
 ## M6 — Hardening & release (in progress)
 - `soloist-hub version`; release builds report their tag (`make build VERSION=v1.0.0`), others the git revision.
 - `data purge` now writes an audit entry (`plays` deleted), like the other CLI writes.
+- Checked in VMs: Debian 13 runs both units with the full sandbox. Ubuntu 24.04's AppArmor stops them (`218/CAPABILITIES`), so `deploy/systemd/apparmor-userns.conf` lets them start there with a reduced sandbox (docs/security.md §6).
 - mTLS client certificates moved to v1.1; until then `admin` keeps working only on the hub's own computer.
 
 ## M5 — Web API search + text control

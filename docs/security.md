@@ -128,6 +128,11 @@ Both units run with (see the files for the exact lines):
 
 `systemd-analyze --user security` (lower is better): soloist 1.5, soloist-hub 1.1 (both were ~8 before 2026-12-15). Re-check after editing a unit; a release must not score worse.
 
+**Ubuntu (reduced sandbox).** Ubuntu 23.10+ and distros based on it set `kernel.apparmor_restrict_unprivileged_userns=1`: a user service gets its user namespace but no capabilities inside it. Checked on stock Ubuntu 24.04.5 (2026-12-18): both units as shipped fail with `218/CAPABILITIES`, and even with that fixed systemd silently skips every mount-namespace setting. There `install.sh` adds the drop-in `deploy/systemd/apparmor-userns.conf` to both units, which switches off `CapabilityBoundingSet=`, `PrivateDevices`, `ProtectKernelModules`, `ProtectKernelLogs` and `ProtectClock` so they start, and `soloist-hub doctor` warns about it.
+- Still applied on Ubuntu: `NoNewPrivileges`, `SystemCallFilter` (hub also `~@privileged @resources`), `SystemCallArchitectures`, `RestrictAddressFamilies`, `RestrictNamespaces`, `RestrictSUIDSGID`, `RestrictRealtime`, `MemoryDenyWriteExecute` (hub), `LockPersonality`, `UMask`. The services run unprivileged, and `NoNewPrivileges` blocks setuid binaries, so losing the capability settings costs little.
+- Lost on Ubuntu: the filesystem sandbox (`ProtectHome`, `ProtectSystem`, `BindPaths`, `PrivateTmp`, `ProtectProc`, and `InaccessiblePaths` on `ca-key.pem`). A compromised hub or Soloist can read everything the user can, including the CA key (still name-constrained to private names, see §4 mTLS).
+- Debian 13 (checked the same day), Fedora and Arch have no such restriction and keep the full sandbox. Turning the sysctl off restores it but weakens every program on the machine; this project doesn't recommend it.
+
 Store the API key once (Soloist ≥ 1.4; it reads stdin without echo and needs the data dir unlocked):
 ```bash
 install -d -m 700 ~/.local/share/soloist ~/.cache/soloist ~/.local/share/soloist-hub   # also needed before first start: BindPaths must exist
