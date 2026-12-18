@@ -57,7 +57,7 @@
         <dd>{st.upstream.unknown + st.upstream.invalid}</dd>
       {/if}
     </dl>
-    <!-- deactivate needs admin, which only counts on this computer -->
+    <!-- deactivate needs admin: this computer, or a device with a client certificate -->
     {#if st?.you.admin}
       <button class="stop" disabled={!snap?.is_active} onclick={stopHere}>Stop playing here</button>
     {/if}

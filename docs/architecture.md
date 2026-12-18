@@ -159,7 +159,7 @@ Arguments (`args`): `play` optional `uri` (track/album/playlist/episode), `seek`
 
 **SSE** (`/events`): `event: snapshot` first, then `auth_state`, `playback_state`, `track_changed`, … (`command_result`/`error` are not forwarded), `ping` every 25 s. A client that falls behind is dropped and reconnects for a fresh snapshot.
 
-**Middleware chain (order matters):** request id → client IP (the TCP peer: no trusted proxies, forwarding headers ignored) → Host allowlist → TLS/mTLS identity (v1.1) → authn (bearer or session cookie) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
+**Middleware chain (order matters):** request id → client IP (the TCP peer: no trusted proxies, forwarding headers ignored) → Host allowlist → authn (bearer or session cookie; then the client certificate, if any, which only makes `admin` count from the LAN) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
 
 Why **SSE** for the dashboard instead of WebSocket: one-way fits the event stream, works over plain HTTP/2, reconnects automatically, and is authenticated by the same `HttpOnly` session cookie. Commands go over normal `POST` with CSRF tokens.
 

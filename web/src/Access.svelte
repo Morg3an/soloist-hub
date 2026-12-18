@@ -38,7 +38,10 @@
     ["control", "Play, pause, skip, seek, shuffle, repeat and add to the queue"],
     ["volume", "Change the volume, up to the ceiling"],
     ["search", "Search Spotify with the hub's connected account"],
-    ["admin", "Manage access and stop the speaker (only on this computer)"],
+    [
+      "admin",
+      "Manage access and stop the speaker (on this computer, or a device with a client certificate)",
+    ],
   ] as const;
 
   let kind = $state<"pair" | "token">("pair");

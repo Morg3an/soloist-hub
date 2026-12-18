@@ -40,7 +40,7 @@
     { view: "settings", label: "Settings", icon: Cog, admin: true },
   ];
 
-  // Admin pages only appear where admin works: on this computer (loopback).
+  // Admin pages only appear where admin works: on this computer, or with a client certificate.
   const admin = $derived(!!live.status?.you.admin);
 
   const DAY = 86_400_000;
@@ -175,7 +175,8 @@
   {:else if admin && route.view === "access"}<Access />
   {:else if admin}<Settings />
   {:else}<p class="muted">
-      Only an admin signed in on the hub's own computer can open this page.
+      Only an admin on the hub's own computer, or on a device with a client certificate, can open
+      this page.
     </p>{/if}
   {#if player.error}<p class="toast" role="alert">{player.error}</p>{/if}
 </main>

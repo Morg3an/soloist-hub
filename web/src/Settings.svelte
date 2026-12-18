@@ -74,7 +74,7 @@
       <dt>Volume step</dt>
       <dd>
         {s.volume_step}
-        <span>The most it can rise in one go, except for an admin on this computer.</span>
+        <span>The most it can rise in one go, except for an admin.</span>
       </dd>
       <dt>Counts as a play</dt>
       <dd>

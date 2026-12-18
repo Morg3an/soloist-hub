@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -136,6 +137,7 @@ type call struct {
 	from               string // RemoteAddr; default loopback
 	host               string // default hub.lan:8443
 	hdr                map[string]string
+	cert               *x509.Certificate // client certificate on the connection
 }
 
 func (e *env) do(c call) *httptest.ResponseRecorder {
@@ -147,6 +149,9 @@ func (e *env) do(c call) *httptest.ResponseRecorder {
 	}
 	if c.host != "" {
 		r.Host = c.host
+	}
+	if c.cert != nil {
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{c.cert}}
 	}
 	if c.body != "" {
 		r.Header.Set("Content-Type", "application/json")
@@ -684,7 +689,7 @@ func TestTLSOnly13(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewHTTPServer("127.0.0.1:0", http.NotFoundHandler(), cert, slog.New(slog.DiscardHandler))
+	srv := NewHTTPServer("127.0.0.1:0", http.NotFoundHandler(), cert, nil, slog.New(slog.DiscardHandler))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -1090,5 +1095,131 @@ func TestLibrary(t *testing.T) {
 	log, _ := e.db.AuditLog(context.Background(), 2, false)
 	if log[1].Action != "GET /api/v1/library/playlists" || log[1].Args["offset"] != float64(50) {
 		t.Fatalf("audit %+v", log[1])
+	}
+}
+
+// A client certificate makes an admin token count from the LAN (docs/security.md "mTLS"):
+// only one from the hub's CA, recorded, unexpired and unrevoked, and never more scopes.
+func TestClientCertAdmin(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	dir, other := t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, other} {
+		if _, err := auth.InitCerts(d, nil, e.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool, err := auth.LoadCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.cfg.ClientCAs = pool
+	issue := func(d, name string, record bool) (*x509.Certificate, int64) {
+		c, _, err := auth.IssueClient(d, name, e.clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id int64
+		if record {
+			id, err = e.db.CreateClientCert(ctx, c.SerialNumber.Text(16), name, c.NotAfter, e.clock.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return c, id
+	}
+	pixel, pixelID := issue(dir, "pixel", true)
+	unrecorded, _ := issue(dir, "stray", false)
+	foreign, _ := issue(other, "pixel", false)
+	admin, reader := e.token(auth.Admin), e.token(auth.Read)
+	tokens := func(tok string, c *x509.Certificate) *httptest.ResponseRecorder {
+		return e.do(call{method: "GET", path: "/api/v1/admin/tokens", hdr: bearer(tok), from: lan, cert: c})
+	}
+
+	w := tokens(admin, nil)
+	expect(t, w, http.StatusForbidden)
+	if !strings.Contains(w.Body.String(), "client certificate") {
+		t.Errorf("403 doesn't say how to get admin: %s", w.Body)
+	}
+	expect(t, tokens(admin, pixel), http.StatusOK)
+	expect(t, tokens(admin, unrecorded), http.StatusForbidden)
+	expect(t, tokens(admin, foreign), http.StatusForbidden)
+	expect(t, tokens(reader, pixel), http.StatusForbidden) // a cert adds no scopes
+	var st struct {
+		You struct{ Admin bool } `json:"you"`
+	}
+	w = e.do(call{method: "GET", path: "/api/v1/status", hdr: bearer(admin), from: lan, cert: pixel})
+	if expect(t, w, http.StatusOK); json.Unmarshal(w.Body.Bytes(), &st) != nil || !st.You.Admin {
+		t.Errorf("/status doesn't report admin with a cert: %s", w.Body)
+	}
+	// Spotify sends the browser back to 127.0.0.1, so sign-in stays on the hub's computer.
+	expect(t, e.do(call{method: "POST", path: "/api/v1/admin/spotify/login", hdr: bearer(admin), from: lan, cert: pixel}), http.StatusForbidden)
+
+	log, _ := e.db.AuditLog(ctx, 100, false)
+	found := false
+	for _, a := range log {
+		found = found || (a.Action == "GET /api/v1/admin/tokens" && a.Result == "200" && a.Args["client_cert"] == "pixel")
+	}
+	if !found {
+		t.Error("audit entry doesn't name the client certificate")
+	}
+
+	if err := e.db.RevokeClientCert(ctx, pixelID, e.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, tokens(admin, pixel), http.StatusForbidden)
+
+	fresh, _ := issue(dir, "tablet", true)
+	expect(t, tokens(admin, fresh), http.StatusOK)
+	e.clock.add(auth.ClientValidity + time.Hour)
+	expect(t, tokens(admin, fresh), http.StatusForbidden) // expired
+}
+
+// Over a real TLS connection the client certificate reaches the handler; one the CA
+// rejects (or none) still connects, it just doesn't count.
+func TestTLSClientCert(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, other} {
+		if _, err := auth.InitCerts(d, nil, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cert, _, _ := auth.LoadServer(dir)
+	pool, _ := auth.LoadCA(dir)
+	srv := NewHTTPServer("127.0.0.1:0", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strconv.Itoa(len(r.TLS.PeerCertificates)))
+	}), cert, pool, slog.New(slog.DiscardHandler))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	defer func() { _ = srv.Close() }()
+	get := func(d string) string {
+		cfg := &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS13}
+		if d != "" {
+			c, k, err := auth.IssueClient(d, "pixel", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Certificates = []tls.Certificate{{Certificate: [][]byte{c.Raw}, PrivateKey: k}}
+		}
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}}
+		resp, err := client.Get("https://" + ln.Addr().String() + "/")
+		if err != nil {
+			t.Fatalf("cert from %q: %v", d, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	if got := get(""); got != "0" {
+		t.Errorf("no cert: handler saw %s", got)
+	}
+	if got := get(dir); got != "1" {
+		t.Errorf("hub cert: handler saw %s", got)
+	}
+	if got := get(other); got != "1" { // passed on; authn's VerifyClient rejects it
+		t.Errorf("foreign cert: handler saw %s", got)
 	}
 }

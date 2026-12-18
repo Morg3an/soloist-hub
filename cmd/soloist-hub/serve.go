@@ -74,6 +74,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		log.Warn("server certificate expires soon: run `soloist-hub cert init -host <LAN IP>` and restart",
 			"expires_at", cert.Leaf.NotAfter, "days_left", int(left.Hours()/24))
 	}
+	clientCAs, err := auth.LoadCA(*tlsDir) // ca.pem is public; serve never reads the CA key
+	if err != nil {
+		return fmt.Errorf("load the CA for client certificates: %w", err)
+	}
 	db, err := store.Open(ctx, *dbPath)
 	if err != nil {
 		return err
@@ -95,10 +99,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 
 	cfg := api.Config{
 		Hosts: hosts, Port: port, MaxVolume: *maxVolume, Web: web.Files(), Spotify: spotify(db, port, log),
-		Version: version(), Upstream: up.Stats, CertEnd: cert.Leaf.NotAfter,
+		Version: version(), Upstream: up.Stats, CertEnd: cert.Leaf.NotAfter, ClientCAs: clientCAs,
 		HashesLog: filepath.Join(filepath.Dir(*dbPath), "soloist-hashes.log"), // AGENTS.md: logged at install
 	}
-	srv := api.NewHTTPServer(addrs[0], api.New(cfg, db, st, b, up, clock.Real{}, log).Handler(), cert, log)
+	srv := api.NewHTTPServer(addrs[0], api.New(cfg, db, st, b, up, clock.Real{}, log).Handler(), cert, clientCAs, log)
 	// The first address (loopback) is required. Any other that isn't in the certificate or
 	// can't be opened is skipped with an error, so a forgotten `cert init -host` or a VPN that
 	// isn't up yet doesn't stop the hub and its logger.

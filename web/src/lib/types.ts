@@ -48,7 +48,7 @@ export interface Status {
   soloist?: { version: string; built_at: string; expires_at: string };
   cert?: { expires_at: string };
   spotify: { configured: boolean; connected: boolean }; // the Web API account (M5) // the hub's HTTPS certificate; browsers refuse it after this
-  you: { name: string; scopes: string[]; admin: boolean }; // admin: effective, i.e. on loopback
+  you: { name: string; scopes: string[]; admin: boolean }; // admin: effective (loopback, or a client certificate)
   settings: {
     volume_step: number;
     play_threshold_ms: number;

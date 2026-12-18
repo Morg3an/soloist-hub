@@ -444,6 +444,10 @@ func (s *Server) listSessions(q *req) {
 
 // spotifyLogin starts signing in a Spotify account and returns the Spotify page to open.
 func (s *Server) spotifyLogin(q *req) {
+	if !q.id.loopback { // Spotify sends the browser back to 127.0.0.1; admin from a phone can't finish it
+		q.fail(http.StatusForbidden, "Spotify sign-in only works on the hub's own computer")
+		return
+	}
 	if s.cfg.Spotify == nil {
 		q.fail(http.StatusServiceUnavailable, "spotify is not set up on this hub")
 		return

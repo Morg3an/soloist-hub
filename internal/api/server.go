@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -62,6 +63,7 @@ type Config struct {
 	Upstream  func() upstream.Stats // Soloist client counters
 	HashesLog string                // soloist-hashes.log, for the Soloist build and expiry
 	CertEnd   time.Time             // the server certificate's NotAfter
+	ClientCAs *x509.CertPool        // the hub's CA, for client certificates; nil: admin only from loopback
 	Spotify   *webapi.Client        // nil: no Spotify app set up (docs/architecture.md §3.7)
 }
 
@@ -121,11 +123,18 @@ func New(cfg Config, db *store.Store, st *state.State, b *bus.Bus[upstream.Event
 
 // NewHTTPServer wraps h in an HTTPS server: TLS 1.3 only, bounded headers and timeouts.
 // There is no overall WriteTimeout because of SSE; route() sets a per-request deadline.
-func NewHTTPServer(addr string, h http.Handler, cert tls.Certificate, log *slog.Logger) *http.Server {
+// A client certificate from clientCAs is asked for but optional; authn checks it, so an
+// expired or revoked one only loses admin instead of failing the whole connection.
+// Naming the CA in the request keeps browsers from offering unrelated certificates.
+func NewHTTPServer(addr string, h http.Handler, cert tls.Certificate, clientCAs *x509.CertPool, log *slog.Logger) *http.Server {
+	tc := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+	if clientCAs != nil {
+		tc.ClientAuth, tc.ClientCAs = tls.RequestClientCert, clientCAs
+	}
 	return &http.Server{
 		Addr:              addr,
 		Handler:           h,
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
+		TLSConfig:         tc,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -141,16 +150,17 @@ type identity struct {
 	key       string // rate-limit and SSE key; a token's sessions share the token's key
 	scopes    []string
 	loopback  bool
+	cert      string // name of a valid client certificate on this connection, if any
 	hash      []byte // to re-check validity on long-lived streams
 	sessionID int64
 	csrfHash  []byte
 }
 
 // can reports whether the caller has scope want. admin implies every other scope, but
-// admin itself only counts from loopback until client certificates exist (v1.1).
+// admin itself only counts from loopback or with a valid client certificate.
 func (id *identity) can(want string) bool {
 	if want == auth.Admin {
-		return id.loopback && slices.Contains(id.scopes, auth.Admin)
+		return (id.loopback || id.cert != "") && slices.Contains(id.scopes, auth.Admin)
 	}
 	return auth.Has(id.scopes, want)
 }
@@ -348,8 +358,8 @@ func (s *Server) route(rt route) http.Handler {
 }
 
 func adminHint(q *req, scope string) string {
-	if scope == auth.Admin && !q.id.loopback && slices.Contains(q.id.scopes, auth.Admin) {
-		return " (admin is only accepted from loopback)"
+	if scope == auth.Admin && !q.id.can(auth.Admin) && slices.Contains(q.id.scopes, auth.Admin) {
+		return " (admin from another device needs a client certificate: soloist-hub cert issue)"
 	}
 	return ""
 }
@@ -375,6 +385,11 @@ func (s *Server) authn(q *req) bool {
 	id, err := s.identify(q.r, q.now)
 	if err == nil {
 		id.loopback = net.ParseIP(q.ip).IsLoopback()
+		if id.cert, err = s.clientCert(q); err != nil {
+			s.log.Error("client certificate lookup failed", "err", err, "request_id", q.rid)
+			q.fail(http.StatusInternalServerError, "internal error")
+			return false
+		}
 		q.id = id
 		return true
 	}
@@ -391,6 +406,24 @@ func (s *Server) authn(q *req) bool {
 }
 
 var errNoCredentials = errors.New("no credentials")
+
+// clientCert returns the name of the client certificate on this connection if it is from
+// the hub's CA, unexpired and not revoked; "" otherwise (it is an extra factor, never a
+// credential on its own, so a bad one is no error).
+func (s *Server) clientCert(q *req) (string, error) {
+	if s.cfg.ClientCAs == nil || q.r.TLS == nil || len(q.r.TLS.PeerCertificates) == 0 {
+		return "", nil
+	}
+	serial, err := auth.VerifyClient(s.cfg.ClientCAs, q.r.TLS.PeerCertificates[0], q.now)
+	if err != nil {
+		return "", nil
+	}
+	name, err := s.db.ValidClientCert(q.r.Context(), serial, q.now)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return name, err
+}
 
 func (s *Server) identify(r *http.Request, now time.Time) (*identity, error) {
 	if h := r.Header.Get("Authorization"); h != "" {
@@ -468,6 +501,12 @@ func (s *Server) writeAudit(q *req, action string) {
 	e := store.AuditEntry{At: q.now, Actor: q.ip, ActorKind: "anonymous", Action: action, Target: q.target, Args: q.args, Result: strconv.Itoa(q.status), IP: q.ip}
 	if q.id != nil {
 		e.Actor, e.ActorKind = q.id.name, q.id.kind
+		if q.id.cert != "" {
+			if e.Args == nil {
+				e.Args = map[string]any{}
+			}
+			e.Args["client_cert"] = q.id.cert
+		}
 	}
 	if q.rid != "" {
 		if e.Args == nil {

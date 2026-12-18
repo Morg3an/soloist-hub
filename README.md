@@ -210,7 +210,7 @@ systemctl --user daemon-reload && systemctl --user restart soloist-hub
 ```
 
 Keep `127.0.0.1:8443` first in the list: it is the one address the hub can't start without, and
-admin calls only count from loopback. A later address that isn't up yet (Wi-Fi still
+admin calls only count from loopback (or with a client certificate, below). A later address that isn't up yet (Wi-Fi still
 connecting, another network) starts answering when it comes back; one that isn't in the
 certificate is skipped with an error in the log. Reserve the IP for this machine in your router.
 
@@ -227,6 +227,31 @@ Install `~/.local/share/soloist-hub/tls/ca.pem` as a trusted CA on the phone (ne
 `ca-key.pem`). The CA can only vouch for private IPs and `.local`/`.lan`/`.home.arpa`/`.internal`
 names, so trusting it doesn't let anyone fake other sites. Never port-forward the hub to the
 internet ([`docs/security.md` §5](docs/security.md)).
+
+#### Admin from another device (optional)
+
+Admin (the Access and Settings pages, managing keys) only counts on the hub's own computer,
+unless the device also presents a client certificate from the hub's CA:
+
+```bash
+soloist-hub cert issue -name pixel   # writes pixel.p12 (0600) and prints its password once
+soloist-hub cert list                # cert revoke -id N: stops working on the next request
+```
+
+Copy `pixel.p12` to the device, import it, then delete the file everywhere (names vary by phone
+and version):
+- Android: Settings → Security → Encryption & credentials → Install a certificate → VPN & app
+  user certificate. Chrome asks which certificate to use the first time.
+- Firefox: Settings → Privacy & Security → Certificates → View Certificates → Your Certificates →
+  Import.
+- Chrome or Edge on a desktop: Settings → Privacy and security → Security → Manage certificates →
+  Import.
+
+Then pair that browser with admin: `soloist-hub pair -scopes read,control,volume,admin`. The
+certificate is an extra lock, never a key on its own: it does nothing without an admin key or
+session, and an admin key does nothing from the LAN without it. It lasts 397 days. Spotify
+sign-in still only works on the hub's computer. With Docker:
+`docker compose run --rm setup soloist-hub cert issue -name pixel -out /data/soloist-hub/pixel.p12`.
 
 ### 4. Spotify account for search (optional)
 
@@ -282,7 +307,7 @@ curl --cacert $CA -H "$H" -H 'Content-Type: application/json' \
 
 Volume is capped at `-max-volume` (default 80) and goes up at most 20 per call; turning it
 down is never limited. Every request is
-in the audit log (`GET /api/v1/admin/audit`, admin token, from the host itself).
+in the audit log (`GET /api/v1/admin/audit`, admin token, from the host or a device with a client certificate).
 
 `watch` and `serve` find Soloist via `-ws 127.0.0.1:9090`, or, without `-ws`, from the
 `ws.addr`/`ws.port` files in Soloist's data dir (works with `--ws 127.0.0.1:0`; the systemd unit
