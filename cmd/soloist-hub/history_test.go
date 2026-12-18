@@ -80,6 +80,15 @@ func TestReadCommands(t *testing.T) {
 	if out, err := run(t, d, "export", "-format", "json", "-db", db); err != nil || out != "[]\n" {
 		t.Fatalf("empty json export: %v %q", err, out)
 	}
+	audited, err := store.OpenExisting(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := audited.AuditLog(context.Background(), 1, false)
+	_ = audited.Close()
+	if err != nil || len(log) != 1 || log[0].Action != "data purge" || log[0].Args["plays"] != float64(2) {
+		t.Fatalf("purge audit entry: %v %+v", err, log)
+	}
 
 	for _, bad := range [][]string{{"-limit", "0"}, {"-limit", "1001"}} {
 		if _, err := run(t, h, append(bad, "-db", db)...); err == nil {

@@ -144,6 +144,9 @@ func data(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if err := auditCLI(ctx, db, "data purge", "", map[string]any{"plays": n}); err != nil {
+			return err
+		}
 		_, err = fmt.Fprintf(stdout, "deleted %d plays\n", n)
 		return err
 	}
