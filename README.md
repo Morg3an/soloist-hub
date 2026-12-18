@@ -17,7 +17,7 @@ it, and everything else talks to soloist-hub.
 | M3 Gateway | done | HTTPS API with tokens, scopes, pairing codes, rate limits, audit log |
 | M4 Dashboard | done | Embedded web dashboard (desktop, phone-width ready) |
 | M5 Search & text control | done | "play <album>", "queue <track>" via the Spotify Web API |
-| M6 Hardening & release | planned | mTLS, `doctor`, signed releases |
+| M6 Hardening & release | in progress | `doctor`, expiry alerts, install script, signed v1.0.0 release |
 
 Details: [`docs/milestones.md`](docs/milestones.md).
 
@@ -147,6 +147,7 @@ soloist-hub history -limit 20          # recent plays and skips
 soloist-hub stats top -days 30         # top tracks and artists
 soloist-hub data export -format csv > history.csv   # or -format json
 soloist-hub data purge -yes            # delete all listening history
+soloist-hub version                    # release tag, or git revision for your own builds
 
 soloist-hub token create -name phone -scopes read,control   # prints the token once
 soloist-hub token list

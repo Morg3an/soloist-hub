@@ -147,7 +147,7 @@ type identity struct {
 }
 
 // can reports whether the caller has scope want. admin implies every other scope, but
-// admin itself only counts from loopback until client certificates exist (M6).
+// admin itself only counts from loopback until client certificates exist (v1.1).
 func (id *identity) can(want string) bool {
 	if want == auth.Admin {
 		return id.loopback && slices.Contains(id.scopes, auth.Admin)

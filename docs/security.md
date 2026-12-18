@@ -30,12 +30,12 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 | Boundary | Threat | Control |
 |---|---|---|
 | Browser page → Soloist WS (`127.0.0.1:9090`) | **Spoofing/Tampering** – any page can `new WebSocket('ws://127.0.0.1:…')` | Soloist cannot be fixed; mitigate: fixed port is *not* a secret, so rely on (a) hub being the only documented client, (b) recommend running Soloist under a **separate user / network namespace** when on a shared machine (see §6), (c) note as residual risk R1 |
-| LAN → hub | Spoofing | TLS always; bearer tokens or session cookies; optional **mTLS** (required for `admin` scope over LAN) |
+| LAN → hub | Spoofing | TLS always; bearer tokens or session cookies; optional **mTLS** (v1.1; required for `admin` scope over LAN) |
 | LAN → hub | Tampering / info disclosure | TLS 1.3 only, HSTS, no plaintext listener |
 | Browser → hub | CSRF | `SameSite=Strict` `HttpOnly` `Secure` cookies + double-submit CSRF token on unsafe methods + Origin/`Sec-Fetch-Site` check |
 | Browser → hub | DNS rebinding | `Host` header allowlist (`127.0.0.1`, `localhost`, configured LAN names/IPs) |
 | Browser → hub | XSS | Strict CSP on every response (`default-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`; the image hosts are Spotify's CDNs: covers on `i.scdn.co`, playlist covers on other subdomains such as `mosaic.scdn.co` and `image-cdn-ak.spotifycdn.com`, widened from `i.scdn.co` in M5. Images can't run code; the cost is that Spotify-controlled hosts see the browser's IP when a cover loads, as `i.scdn.co` already did. The dashboard and `webapi` also drop any other image URL before it is requested); with the dashboard (M4): Svelte auto-escaping, no inline scripts, Trusted Types where supported |
-| Client → hub | Elevation | Scoped tokens; command allowlist; admin endpoints need `admin` scope (+ mTLS when not loopback) |
+| Client → hub | Elevation | Scoped tokens; command allowlist; admin endpoints need `admin` scope (loopback only in v1.0; + mTLS over LAN from v1.1) |
 | Client → hub | DoS / repudiation | Token-bucket rate limits per identity & command class; request size limits; audit log of every command, auth failure and admin action |
 | hub → Web API (M5) | Token theft | PKCE, `state` param, exact redirect URI, refresh token AES-GCM-encrypted at rest |
 | hub → disk | Info disclosure | Files `0600`, dirs `0700`; hub.db stores hub secrets only as SHA-256 hashes (the Web API refresh token, M5, encrypted) |
@@ -63,9 +63,9 @@ touches `auth/`, `api/`, `upstream/`, `webapi/` or deployment files must be chec
 ### mTLS
 - `soloist-hub cert init` creates a private CA (ECDSA P-256, 0600 key), **name-constrained** (critical extension) to private IPs (127/8, 10/8, 172.16/12, 192.168/16, 100.64/10, ::1, fc00::/7) and `localhost`/`.local`/`.lan`/`.home.arpa`/`.internal`. A phone that trusts it can't be fooled about any public site, even if `ca-key.pem` leaks. `cert init -host` refuses other names; a CA from before the constraints is replaced on the next `cert init` (re-install `ca.pem`).
 - The server certificate lasts 397 days. `/status` reports its end date (`cert.expires_at`, shown on the Device page, which warns in the last 30 days) and `serve` logs a warning at start in that window. Renew with `soloist-hub cert init -host <LAN IP>` (the same hosts as before; without `-host` it is loopback-only), then restart the hub: the CA is kept, so phones don't need `ca.pem` again.
-- M6: `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
-- M6 policy: `admin` scope over non-loopback requires a valid client cert.
-- **Until mTLS lands (M6), `admin` only counts from loopback.** From the LAN an admin token still has every other scope, but admin endpoints, `activate`/`deactivate` and the volume-step exemption answer 403/422. Manage tokens with the CLI on the host.
+- v1.1: `soloist-hub cert issue --name pixel` → client cert + PKCS#12 for the phone; serial tracked and revocable.
+- v1.1 policy: `admin` scope over non-loopback requires a valid client cert.
+- **Until mTLS lands (v1.1; not in v1.0), `admin` only counts from loopback.** From the LAN an admin token still has every other scope, but admin endpoints, `activate`/`deactivate` and the volume-step exemption answer 403/422. Manage tokens with the CLI on the host.
 
 ### Rate limits (defaults)
 | Class | Limit |

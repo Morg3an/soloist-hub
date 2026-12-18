@@ -1,4 +1,4 @@
-# secrets: the Soloist API key lives in ~/.config/soloist/soloist.env, never in the repo
+# secrets: the Soloist API key lives in Soloist's data dir (credentials/api_key), never in the repo
 .env
 .env.*
 *.db

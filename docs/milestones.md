@@ -99,7 +99,7 @@ Slices (each one reviewable on its own; target look: sidebar, floating player ba
 3. Done: App shell + Queue: hash routes (`#/stage`, `#/queue`, …), sidebar on desktop and bottom tabs on phones, floating player bar on every view (cover, title, transport, progress, shuffle, repeat, volume), live dot in the sidebar, cover-colour gradient behind the app. Queue: "Played before" (collapsed), Now, Up next (≤ 80) with source tags, "Open in Spotify" per row.
 4. Done: Stats + History: new `read` endpoint `stats/overview` (listened, plays, skipped %, sources, minutes per day, weekday × hour heatmap), rate-limited, audited and tested for 401/403/429; covers and URIs on history and top lists. Week / Month / Year switch, "Listening per day" bars with "Show as a table", "When you listen" heatmap, top tracks and artists shelves with covers. History: list with covers, badges and filters.
 5. Done: Device & Health: `/status` gains hub version and uptime, upstream reconnects, events received and unreadable frames, Soloist version, build date and expiry (`internal/health`, read from `soloist-hashes.log`). Expiry ring gauge, warn/expired banners, "Stop playing here" (`deactivate`, admin, with a confirm step), raw state inspector.
-6. Done: Access + Settings (admin, loopback only; hidden elsewhere): "Let something in" with a pairing code (new admin endpoint `POST /api/v1/admin/pairing-codes`, countdown, QR link for a phone) or an access key (shown once with a QR code, "I've copied it"), scope checkboxes with plain descriptions; keys table with revoke; signed-in browsers (`GET /api/v1/admin/sessions`); audit log viewer with a filter. Settings shows the ceiling and the fixed rules read-only (`/status` `settings`). Not done: audit export, ending one session without revoking its key, client certificates (M6).
+6. Done: Access + Settings (admin, loopback only; hidden elsewhere): "Let something in" with a pairing code (new admin endpoint `POST /api/v1/admin/pairing-codes`, countdown, QR link for a phone) or an access key (shown once with a QR code, "I've copied it"), scope checkboxes with plain descriptions; keys table with revoke; signed-in browsers (`GET /api/v1/admin/sessions`); audit log viewer with a filter. Settings shows the ceiling and the fixed rules read-only (`/status` `settings`). Not done: audit export, ending one session without revoking its key, client certificates (v1.1).
 7. Done: Finish: `make e2e` (headless Firefox over WebDriver BiDi against `make fake-soloist`: pairing, controls, every view, axe-core with zero violations at 1280 and 360 px, no sideways scrolling at 360 px, no console or CSP errors; no Playwright, no browser download), `make dev` (Vite proxy to the running hub), ESLint in `make lint`, Figtree font.
 
 Not in M4: lyrics (no licensed source; never scraped), the Spotify app's own library sidebar and Connect device picker (need the Web API: see M5).
@@ -143,15 +143,23 @@ Exit criteria
 
 ## M6 — Hardening & release (≈ 1 week)
 
-Deliverables
-- mTLS client certs (`cert issue|revoke`), required for admin over LAN (only needed if LAN access is switched on)
-- `soloist-hub doctor` (hash log, expiry countdown, unit sandbox score, port exposure check)
-- Expiry alerting (desktop notification via `notify-send`, optional ntfy/Telegram webhook)
-- Release pipeline: reproducible build, SBOM (Syft), vuln scan of SBOM (Grype), signed artifacts (cosign keyless) + SLSA provenance
-- README, demo GIF, blog/LinkedIn write-up
+Deliverables (v1.0.0)
+- Audit of the whole repo; every finding scored 7+ (of 10) fixed before release
+- `soloist-hub version`, set from the release tag
+- `soloist-hub doctor`, report only, exit 0/1 (hash log, expiry countdown, glibc, user units, unit sandbox score, port exposure check)
+- Expiry alerting: desktop notification via `notify-send`, 14 days before, then daily for the last 3 days; at most once a day
+- `install.sh` in the release tarball (no root: `~/.local/bin` + linked user units; `--uninstall` keeps the data)
+- Release pipeline on a `v*` tag: x86_64 + arm64 tarballs, checksums, reproducible build, SBOM (Syft), vuln scan of SBOM (Grype), signed artifacts (cosign keyless) + GitHub build provenance
+- README: supported distros (glibc ≥ 2.38 for Soloist, systemd user services), install, verify
+
+Decisions (2026-12-18)
+- Distros: Fedora 39+, Ubuntu 24.04+ and Ubuntu-based, Debian 13+, Arch and Arch-based, openSUSE Tumbleweed / Leap 16, RHEL 10 family; each checked in a container, systemd units on Fedora and an Ubuntu VM. Not supported: Alpine (musl), no-systemd setups, NixOS, Debian 12, Ubuntu 22.04.
+- Tarballs only: no .deb/.rpm/AUR in v1.0. Annotated, unsigned git tag; the artifacts carry the signatures.
 
 Exit criteria
 - `v1.0.0` tagged; artifacts verify with `cosign verify-blob`; fresh-machine install from README in < 15 min
+
+Moved to v1.1: mTLS client certs (`cert issue|revoke`, required for admin over LAN), demo GIF and write-up, a Docker image.
 
 ---
 

@@ -34,7 +34,7 @@ A change is **not done** until `make lint test sec` passes.
 
 ## Repository map
 ```
-cmd/soloist-hub/      CLI entry (serve, token, pair, cert, doctor, stats, history, data, watch)
+cmd/soloist-hub/      CLI entry (serve, token, pair, cert, doctor, stats, history, data, watch, version)
 internal/upstream/    Soloist WS client (+ fakesoloist/ test server, fixtures/)
 internal/bus/         typed pub/sub
 internal/state/       snapshot + position interpolation

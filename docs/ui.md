@@ -111,7 +111,7 @@ Extract the dominant colour from the current cover (small canvas sample of the `
 - Tokens table: name, scopes (chips), last used, expiry, revoke.
 - Create token wizard → shows secret once + QR code (for the phone), with "I've copied it" confirmation.
 - Pairing code generator (countdown).
-- Client certificates (M6): issue, download `.p12`, revoke.
+- Client certificates (v1.1): issue, download `.p12`, revoke.
 - Audit log: time, actor, action, args, result, IP; filter; export.
 - Active sessions: device/UA, IP, last seen, kill session.
 

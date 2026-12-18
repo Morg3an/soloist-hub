@@ -1,5 +1,10 @@
 # Changelog
 
+## M6 — Hardening & release (in progress)
+- `soloist-hub version`; release builds report their tag (`make build VERSION=v1.0.0`), others the git revision.
+- `data purge` now writes an audit entry (`plays` deleted), like the other CLI writes.
+- mTLS client certificates moved to v1.1; until then `admin` keeps working only on the hub's own computer.
+
 ## M5 — Web API search + text control
 - Spotify sign-in (`internal/webapi`): PKCE with the standard library, no client secret; the refresh token AES-GCM-sealed in `kv` with a key from a user-scoped systemd credential; access tokens refreshed and rotated in memory. Settings → Spotify account → Connect/Disconnect (admin, on the hub's computer). API: `POST /api/v1/admin/spotify/login`, `DELETE /api/v1/admin/spotify`, `GET /oauth/callback`, `/status` `spotify`. Setup: README step 4.
 - Search: `GET /api/v1/search?q=` (`search` scope, 20/min per identity): tracks, albums, playlists and episodes, 5 each, explicit flagged; cached 60 s; Spotify's `Retry-After` honoured. The Access page offers `search` and ticks it by default.

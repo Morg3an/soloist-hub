@@ -133,7 +133,7 @@ Default bind `127.0.0.1:8443` (TLS 1.3, cert from `soloist-hub cert init`). LAN 
 | POST | `/api/v1/intent` | the scopes of what the text does (§3.8) | `{ "text": "play lofi beats" }` → 202 `{reply, confirmed, item?, alternatives?}` (`item`/`alternatives`: search items, for play/queue). 400 not understood (the message lists the commands); 404 nothing found; 403/422/503 as `/commands` and `/search`. Search/intent rate class, and each command it sends also counts against control/volume. `text` is audited |
 | POST | `/api/v1/session` | — | `{"token"}` or `{"code", "name"?}` → session cookie + `csrf_token` |
 | DELETE | `/api/v1/session` | any | log out |
-| GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until M6) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
+| GET/POST | `/api/v1/admin/tokens` | `admin` (loopback until v1.1) | list / create (`{"name","scopes","expires_days"}`, secret shown once) |
 | DELETE | `/api/v1/admin/tokens/{id}` | `admin` | revoke (ends its sessions) |
 | GET | `/api/v1/admin/audit?limit=&changes=1` | `admin` | newest audit entries; `changes=1` leaves out successful reads (`GET` with a 2xx result), which are most of the log |
 | POST | `/api/v1/admin/pairing-codes` | `admin` | `{"scopes"}` → a single-use code (5 min) and `urls`: the hub's non-loopback addresses with the code after `#/pair/`, for a QR code. The code is never audited, only its scopes |
@@ -159,7 +159,7 @@ Arguments (`args`): `play` optional `uri` (track/album/playlist/episode), `seek`
 
 **SSE** (`/events`): `event: snapshot` first, then `auth_state`, `playback_state`, `track_changed`, … (`command_result`/`error` are not forwarded), `ping` every 25 s. A client that falls behind is dropped and reconnects for a fresh snapshot.
 
-**Middleware chain (order matters):** request id → client IP (the TCP peer: no trusted proxies, forwarding headers ignored) → Host allowlist → TLS/mTLS identity (M6) → authn (bearer or session cookie) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
+**Middleware chain (order matters):** request id → client IP (the TCP peer: no trusted proxies, forwarding headers ignored) → Host allowlist → TLS/mTLS identity (v1.1) → authn (bearer or session cookie) → CSRF (cookie sessions, unsafe methods) → Origin check (SSE + unsafe methods) → rate limit → scope check → handler → audit.
 
 Why **SSE** for the dashboard instead of WebSocket: one-way fits the event stream, works over plain HTTP/2, reconnects automatically, and is authenticated by the same `HttpOnly` session cookie. Commands go over normal `POST` with CSRF tokens.
 
