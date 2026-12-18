@@ -1,11 +1,13 @@
 # Changelog
 
-## v1.1.0 (unreleased)
+## v1.1.0
 - Container image `ghcr.io/morg3an/soloist-hub` (amd64, arm64): one Debian 13 image runs as two containers on the host's network, Soloist from your own mounted download and the hub. `deploy/container/compose.yaml` for Docker and Quadlet units for rootless Podman, both in the release tarball. Brings its own glibc, so Soloist also runs on Ubuntu 22.04 and Debian 12. The release workflow builds it natively per CPU from the published tarball, scans it with Grype, signs it with cosign, and attaches the SBOM and build provenance. The hub's health check is `doctor`.
 - `doctor` has a container mode (set by the image) that skips the host checks (units, glibc, AppArmor, sandbox score).
 - CI runs the compose file with the fake Soloist (`tools/container-smoke.sh`).
 - Releases are drafted first and published only after the image is built, scanned and signed, so a release never points at a missing image.
 - Fix: a Soloist reply that arrives after its command timed out no longer counts as the next command's answer (the next command waits one more timeout instead).
+- Admin from another device: `soloist-hub cert issue -name pixel` writes a client certificate as a password-protected PKCS#12 file for a phone or browser; `cert list`, `cert revoke -id N`. An admin key or session now also counts from the LAN when the browser presents a valid, unrevoked certificate (an extra factor; it adds no scopes). The server asks for one but never requires it. Spotify sign-in stays on the hub's computer. New table `client_certs` (migration 0003).
+- Fix: two processes opening a database that needs migrating (a CLI command and a restarted hub) no longer both run the migration; the second one failed.
 - The Podman hub unit doesn't start before `cert init` has run (Podman would otherwise create `tls/` as a container user, which `cert init` can't write to).
 
 ## M6 — Hardening & release (v1.0.0)
