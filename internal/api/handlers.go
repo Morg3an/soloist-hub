@@ -196,9 +196,7 @@ func (s *Server) createSession(q *req) {
 		Code  string `json:"code"`
 		Name  string `json:"name"`
 	}
-	if blocked, wait := s.lockout.Blocked(q.ip); blocked {
-		q.w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds()+0.999)))
-		q.fail(http.StatusTooManyRequests, "too many failed logins")
+	if s.lockedOut(q) {
 		return
 	}
 	if !q.decode(&body) {

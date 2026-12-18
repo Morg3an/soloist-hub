@@ -481,13 +481,15 @@ type rawItem struct {
 	Images []image `json:"images"`
 }
 
-var playableURI = regexp.MustCompile(`^spotify:(track|album|playlist|episode):[0-9A-Za-z]{22}$`)
+// PlayableURI is every URI Soloist can play; the command allowlist (internal/api) uses it too,
+// so search never offers what play would reject.
+var PlayableURI = regexp.MustCompile(`^spotify:(track|album|playlist|episode):[0-9A-Za-z]{22}$`)
 
 // items keeps the entries Soloist can play: kind's URI format and a name.
 func (p page) items(kind string) []Item {
 	out := []Item{}
 	for _, r := range p.Items {
-		if r == nil || r.Name == "" || !strings.HasPrefix(r.URI, "spotify:"+kind+":") || !playableURI.MatchString(r.URI) {
+		if r == nil || r.Name == "" || !strings.HasPrefix(r.URI, "spotify:"+kind+":") || !PlayableURI.MatchString(r.URI) {
 			continue
 		}
 		it := Item{URI: r.URI, Name: r.Name, Explicit: r.Explicit, DurationMS: r.DurationMS}

@@ -11,6 +11,7 @@ import (
 	"soloist-hub/internal/auth"
 	"soloist-hub/internal/bus"
 	"soloist-hub/internal/upstream"
+	"soloist-hub/internal/webapi"
 )
 
 // commandSpec is one row of the command allowlist (keep in sync with docs/architecture.md
@@ -39,10 +40,7 @@ var commands = map[string]commandSpec{
 
 const maxVolumeStep = 20 // per call when turning it up, unless admin
 
-var (
-	playURI  = regexp.MustCompile(`^spotify:(track|album|playlist|episode):[0-9A-Za-z]{22}$`)
-	trackURI = regexp.MustCompile(`^spotify:track:[0-9A-Za-z]{22}$`)
-)
+var trackURI = regexp.MustCompile(`^spotify:track:[0-9A-Za-z]{22}$`)
 
 type commandArgs struct {
 	URI        *string `json:"uri"`
@@ -149,7 +147,7 @@ func (s *Server) buildCommand(q *req, name string, spec commandSpec, a commandAr
 	cmd := upstream.Command{Name: name, PositionMs: a.PositionMs, Volume: a.Volume, Enabled: a.Enabled}
 	switch {
 	case a.URI != nil:
-		re := playURI
+		re := webapi.PlayableURI
 		if name == "add_to_queue" {
 			re = trackURI // Soloist queues tracks only
 		}
