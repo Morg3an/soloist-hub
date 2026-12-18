@@ -47,3 +47,14 @@ func SoloistBuild(path string) (b Build, ok bool) {
 	}
 	return b, ok
 }
+
+// DaysLeft is whole days until the build expires, rounded up (the dashboard's rule):
+// 1 on its last day, 0 or less once expired.
+func (b Build) DaysLeft(now time.Time) int {
+	d := b.ExpiresAt.Sub(now)
+	days := int(d / (24 * time.Hour))
+	if d%(24*time.Hour) > 0 {
+		days++
+	}
+	return days
+}

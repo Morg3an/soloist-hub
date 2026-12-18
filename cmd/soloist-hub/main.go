@@ -23,6 +23,8 @@ commands:
   stats top [-days 30]    top tracks and artists
   data export [-format csv|json]
   data purge -yes         delete all listening history
+  doctor                  check this install (report only; exit 1 if something is wrong)
+  expiry-alert            notify before the Soloist build expires (soloist-hub-expiry.timer runs it)
   version                 print the hub's version
 `
 
@@ -52,6 +54,10 @@ func main() {
 		err = token(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "pair":
 		err = pair(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "doctor":
+		err = doctor(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "expiry-alert":
+		err = expiryAlert(ctx, os.Args[2:], os.Stdout, os.Stderr)
 	case "version":
 		fmt.Println(version())
 	default:

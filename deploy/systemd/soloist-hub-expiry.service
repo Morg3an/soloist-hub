@@ -1,0 +1,21 @@
+# Daily check of the Soloist build's expiry date, with a desktop notification (notify-send).
+# Started by soloist-hub-expiry.timer; install.sh installs both. Try it: systemctl --user start soloist-hub-expiry
+# Hardening: docs/security.md §6. It needs the session bus (in /run/user) and writes one state
+# file. No capability-dropping settings, so it starts on Ubuntu's AppArmor as is.
+[Unit]
+Description=soloist-hub: warn before the Soloist build expires
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/soloist-hub expiry-alert
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/share/soloist-hub
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

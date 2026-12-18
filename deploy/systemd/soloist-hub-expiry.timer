@@ -1,0 +1,12 @@
+# Runs soloist-hub-expiry.service daily and shortly after login; the service itself never
+# notifies twice on one day.
+[Unit]
+Description=soloist-hub: daily Soloist build expiry check
+
+[Timer]
+OnCalendar=*-*-* 10:00
+OnStartupSec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

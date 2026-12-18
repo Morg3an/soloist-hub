@@ -25,3 +25,16 @@ func TestSoloistBuild(t *testing.T) {
 		t.Fatalf("got %+v %v", b, ok)
 	}
 }
+
+func TestDaysLeft(t *testing.T) {
+	exp := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	b := Build{ExpiresAt: exp}
+	for _, c := range []struct {
+		before time.Duration
+		want   int
+	}{{14 * 24 * time.Hour, 14}, {13*24*time.Hour + time.Second, 14}, {time.Second, 1}, {0, 0}, {-time.Second, 0}, {-25 * time.Hour, -1}} {
+		if got := b.DaysLeft(exp.Add(-c.before)); got != c.want {
+			t.Errorf("%v before expiry: %d days, want %d", c.before, got, c.want)
+		}
+	}
+}
