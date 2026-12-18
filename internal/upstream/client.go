@@ -196,10 +196,15 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 
 	var pending *outbound // the one command awaiting command_result/error
 	var ackTimer <-chan time.Time
+	// stale: pending timed out and its caller already has ErrNoAck. It keeps the slot for one
+	// more timeout, so a late reply settles nothing instead of the next command.
+	stale := false
 	queueAsked := false // a get_queue reply is due, so the next queue_changed is that reply
 	settle := func(err error) {
-		pending.done <- err
-		pending, ackTimer = nil, nil
+		if !stale {
+			pending.done <- err
+		}
+		pending, ackTimer, stale = nil, nil, false
 	}
 	defer func() {
 		c.up.Store(false)
@@ -223,7 +228,12 @@ func (c *Client) session(ctx context.Context) (connected bool, err error) {
 			}
 			pending, ackTimer = &o, time.After(c.ackTimeout)
 		case <-ackTimer:
-			settle(ErrNoAck)
+			if stale {
+				settle(nil)
+				break
+			}
+			pending.done <- ErrNoAck
+			stale, ackTimer = true, time.After(c.ackTimeout)
 		case f := <-frames:
 			if f.err != nil {
 				return connected, fmt.Errorf("read soloist: %w", f.err)

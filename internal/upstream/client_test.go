@@ -378,3 +378,33 @@ func TestSend(t *testing.T) {
 		t.Fatalf("after disconnect: %v", err)
 	}
 }
+
+// A reply that arrives after its command timed out must not settle the next command.
+func TestLateReplyIsNotTheNextCommands(t *testing.T) {
+	s := fakesoloist.New([]byte(authIn), []byte(stateF), nil)
+	defer s.Close()
+	h := start(t, static(s.Addr))
+	ctx := context.Background()
+	next[Connected](h)
+
+	h.client.ackTimeout = 200 * time.Millisecond // read by the session loop only after the next send
+	s.Silent.Store(true)
+	if err := h.client.Send(ctx, Command{Name: "set_volume", Volume: ptr(50)}); err != ErrNoAck {
+		t.Fatalf("silent soloist: %v, want ErrNoAck", err)
+	}
+	expectCommand(t, s, "set_volume")
+	res := make(chan error, 1)
+	go func() { res <- h.client.Send(ctx, Command{Name: "skip_next"}) }()
+	// skip_next must wait while set_volume's reply may still come.
+	select {
+	case data := <-s.Received:
+		t.Fatalf("sent while the timed-out command's reply was still due: %s", data)
+	case <-time.After(50 * time.Millisecond):
+	}
+	s.Silent.Store(false)
+	s.Broadcast([]byte(`{"type":"error","message":"volume: late"}`)) // set_volume's late answer
+	if err := <-res; err != nil {
+		t.Fatalf("skip_next got %v, want its own (successful) reply", err)
+	}
+	expectCommand(t, s, "skip_next")
+}
