@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -66,5 +67,52 @@ func TestTokenPairCertCommands(t *testing.T) {
 	out, err = run(t, ct, "init", "-dir", filepath.Join(dir, "tls"), "-host", "192.168.1.10,hub.lan")
 	if err != nil || !strings.Contains(out, "hub.lan") || !strings.Contains(out, "ca.pem") {
 		t.Fatalf("cert init: %v\n%s", err, out)
+	}
+}
+
+func TestClientCertCommands(t *testing.T) {
+	dir := t.TempDir()
+	db, tlsDir, p12 := filepath.Join(dir, "hub.db"), filepath.Join(dir, "tls"), filepath.Join(dir, "pixel.p12")
+	ct := func(ctx context.Context, a []string, o, e *bytes.Buffer) error { return cert(ctx, a, o, e) }
+	if _, err := run(t, ct, "issue", "-dir", tlsDir, "-db", db, "-name", "pixel", "-out", p12); err == nil {
+		t.Fatal("issue without a CA accepted")
+	}
+	if _, err := run(t, ct, "init", "-dir", tlsDir); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, ct, "issue", "-dir", tlsDir, "-db", db, "-name", "pixel", "-out", p12)
+	if err != nil || !strings.Contains(out, "password, shown once: ") {
+		t.Fatalf("issue: %v\n%s", err, out)
+	}
+	if fi, err := os.Stat(p12); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("p12 file: %v %v", fi, err)
+	}
+	if _, err := run(t, ct, "issue", "-dir", tlsDir, "-db", db, "-name", "pixel", "-out", p12); err == nil {
+		t.Fatal("overwrote an existing p12 file")
+	}
+	if _, err := run(t, ct, "issue", "-dir", tlsDir, "-db", db, "-name", "../x", "-out", filepath.Join(dir, "x.p12")); err == nil {
+		t.Fatal("bad name accepted")
+	}
+	out, err = run(t, ct, "list", "-db", db)
+	if err != nil || !strings.Contains(out, "pixel") || !strings.Contains(out, "active") || strings.Contains(out, "password") {
+		t.Fatalf("list: %v\n%s", err, out)
+	}
+	if _, err := run(t, ct, "revoke", "-db", db, "-id", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, ct, "revoke", "-db", db, "-id", "1"); err == nil {
+		t.Fatal("double revoke accepted")
+	}
+	if out, _ = run(t, ct, "list", "-db", db); !strings.Contains(out, "revoked") {
+		t.Fatalf("list after revoke:\n%s", out)
+	}
+	s, err := store.Open(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	log, _ := s.AuditLog(context.Background(), 10, false)
+	if len(log) != 2 || log[0].Action != "cert revoke" || log[1].Action != "cert issue" {
+		t.Fatalf("audit log: %+v", log)
 	}
 }

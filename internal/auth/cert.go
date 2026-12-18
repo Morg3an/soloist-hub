@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -119,6 +120,73 @@ func InitCerts(dir string, hosts []string, now time.Time) (newCA bool, err error
 		return false, err
 	}
 	return newCA, writePair(root, serverFile, serverKeyFile, der, key)
+}
+
+// ClientValidity: like the server certificate; re-issue yearly, revoke at any time.
+const ClientValidity = serverValidity
+
+var clientName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// IssueClient signs a client certificate for name (a device label; also its file name) with
+// the CA in dir. Only the CLI can: the running hub can't read ca-key.pem.
+func IssueClient(dir, name string, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	if !clientName.MatchString(name) {
+		return nil, nil, errors.New("name: 1-64 letters, digits, '.', '_' or '-'")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("TLS directory (run `soloist-hub cert init` first): %w", err)
+	}
+	defer root.Close()
+	ca, caKey, err := loadPair(root, CAFile, caKeyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("CA: %w", err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: serial(),
+		Subject:      pkix.Name{CommonName: name},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(ClientValidity),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, ca, &key.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	return cert, key, err
+}
+
+// LoadCA returns the CA as a pool, to check client certificates against.
+func LoadCA(dir string) (*x509.CertPool, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile(CAFile)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(b) {
+		return nil, errors.New("ca.pem: no certificate")
+	}
+	return pool, nil
+}
+
+// VerifyClient checks a presented client certificate against the CA at now; it returns the
+// serial (hex) to look up for revocation.
+func VerifyClient(pool *x509.CertPool, cert *x509.Certificate, now time.Time) (string, error) {
+	_, err := cert.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	if err != nil {
+		return "", err
+	}
+	return cert.SerialNumber.Text(16), nil
 }
 
 // LoadServer returns the server certificate and the host names/IPs it is valid for.

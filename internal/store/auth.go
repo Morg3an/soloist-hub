@@ -360,3 +360,69 @@ func (s *Store) DeleteKV(ctx context.Context, key string) error {
 	}
 	return nil
 }
+
+// ClientCert is a client certificate issued by `cert issue` (docs/security.md "mTLS").
+type ClientCert struct {
+	ID                   int64
+	Serial, Name         string
+	CreatedAt, ExpiresAt time.Time
+	RevokedAt            time.Time
+}
+
+// CreateClientCert records an issued certificate.
+func (s *Store) CreateClientCert(ctx context.Context, serial, name string, expires, now time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO client_certs (serial, name, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+		serial, name, now.UnixMilli(), expires.UnixMilli())
+	if err != nil {
+		return 0, fmt.Errorf("create client cert: %w", err)
+	}
+	return res.LastInsertId()
+}
+
+// ValidClientCert returns the name of the certificate with this serial if it was issued
+// here, isn't revoked and hasn't expired at now; else ErrNotFound.
+func (s *Store) ValidClientCert(ctx context.Context, serial string, now time.Time) (string, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM client_certs WHERE serial = ? AND revoked_at IS NULL AND expires_at > ?`,
+		serial, now.UnixMilli()).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("client cert: %w", err)
+	}
+	return name, nil
+}
+
+// ClientCerts lists every issued certificate, newest first.
+func (s *Store) ClientCerts(ctx context.Context) ([]ClientCert, error) {
+	rs, err := s.db.QueryContext(ctx, `SELECT id, serial, name, created_at, expires_at, revoked_at FROM client_certs ORDER BY id DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list client certs: %w", err)
+	}
+	defer func() { _ = rs.Close() }()
+	var out []ClientCert
+	for rs.Next() {
+		var c ClientCert
+		var created, expires int64
+		var revoked sql.NullInt64
+		if err := rs.Scan(&c.ID, &c.Serial, &c.Name, &created, &expires, &revoked); err != nil {
+			return nil, fmt.Errorf("scan client cert: %w", err)
+		}
+		c.CreatedAt, c.ExpiresAt, c.RevokedAt = time.UnixMilli(created), time.UnixMilli(expires), fromMs(revoked)
+		out = append(out, c)
+	}
+	return out, rs.Err()
+}
+
+// RevokeClientCert revokes a certificate; ErrNotFound for an unknown or already revoked id.
+func (s *Store) RevokeClientCert(ctx context.Context, id int64, now time.Time) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE client_certs SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, now.UnixMilli(), id)
+	if err != nil {
+		return fmt.Errorf("revoke client cert: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

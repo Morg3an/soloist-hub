@@ -224,3 +224,38 @@ func TestKV(t *testing.T) {
 		t.Fatalf("after delete: %v", err)
 	}
 }
+
+func TestClientCerts(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	id, err := s.CreateClientCert(ctx, "ab12", "pixel", t0.Add(time.Hour), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateClientCert(ctx, "ab12", "dup", t0.Add(time.Hour), t0); err == nil {
+		t.Fatal("duplicate serial accepted")
+	}
+	if name, err := s.ValidClientCert(ctx, "ab12", t0); err != nil || name != "pixel" {
+		t.Fatalf("valid cert: %q, %v", name, err)
+	}
+	for _, c := range []struct {
+		serial string
+		at     time.Time
+	}{{"ffff", t0}, {"ab12", t0.Add(time.Hour)}} { // unknown; expired
+		if _, err := s.ValidClientCert(ctx, c.serial, c.at); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s at %v: %v", c.serial, c.at, err)
+		}
+	}
+	if err := s.RevokeClientCert(ctx, id, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeClientCert(ctx, id, t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second revoke: %v", err)
+	}
+	if _, err := s.ValidClientCert(ctx, "ab12", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked cert accepted: %v", err)
+	}
+	if list, err := s.ClientCerts(ctx); err != nil || len(list) != 1 || list[0].RevokedAt.IsZero() || list[0].Name != "pixel" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}

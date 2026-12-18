@@ -16,6 +16,7 @@ const usage = `usage: soloist-hub <command> [flags]
 commands:
   serve                   run the hub: follow Soloist, log listening history, serve the HTTPS API
   cert init [-host ...]   create the private CA and server certificate
+  cert issue|list|revoke  client certificates: admin from another device (a phone)
   token create|list|revoke
   pair [-scopes read]     print a single-use pairing code for a browser
   watch                   live view of Soloist's state in the terminal

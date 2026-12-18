@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/pem"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -148,4 +150,83 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+func TestClientCerts(t *testing.T) {
+	now := time.Now()
+	dir, other := t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, other} {
+		if _, err := InitCerts(d, nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool, err := LoadCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, err := IssueClient(dir, "pixel", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := VerifyClient(pool, cert, now); err != nil || s != cert.SerialNumber.Text(16) {
+		t.Fatalf("valid cert: serial %q, %v", s, err)
+	}
+	if _, err := VerifyClient(pool, cert, now.Add(ClientValidity+time.Hour)); err == nil {
+		t.Error("expired cert verified")
+	}
+	foreign, _, _ := IssueClient(other, "pixel", now)
+	if _, err := VerifyClient(pool, foreign, now); err == nil {
+		t.Error("cert from another CA verified")
+	}
+	// The server certificate is for servers: it must not work as a client certificate.
+	srv, _, _ := LoadServer(dir)
+	if _, err := VerifyClient(pool, srv.Leaf, now); err == nil {
+		t.Error("server cert accepted as a client cert")
+	}
+	for _, bad := range []string{"", "a/b", "../x", "my phone", strings.Repeat("a", 65)} {
+		if _, _, err := IssueClient(dir, bad, now); err == nil {
+			t.Errorf("name %q accepted", bad)
+		}
+	}
+}
+
+// OpenSSL must read the file (phones use the same format), and only with the password.
+func TestPKCS12OpenSSL(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("openssl not installed")
+	}
+	dir := t.TempDir()
+	if _, err := InitCerts(dir, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cert, key, err := IssueClient(dir, "pixel", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p12, err := PKCS12(cert, key, "pixel", "correct-horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(dir, "pixel.p12")
+	if err := os.WriteFile(f, p12, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("openssl", "pkcs12", "-in", f, "-passin", "pass:correct-horse", "-noenc").CombinedOutput()
+	if err != nil {
+		t.Fatalf("openssl: %v\n%s", err, out)
+	}
+	// The key that comes out must be the one that went in.
+	block := strings.Index(string(out), "-----BEGIN PRIVATE KEY-----")
+	p8, _ := x509.MarshalPKCS8PrivateKey(key)
+	if block < 0 || !strings.Contains(string(out), "subject=CN=pixel") || !bytes.Contains(out, []byte(pemBody(p8))) {
+		t.Fatalf("openssl output lacks the cert or the same key:\n%s", out)
+	}
+	if out, err := exec.Command("openssl", "pkcs12", "-in", f, "-passin", "pass:wrong", "-noenc").CombinedOutput(); err == nil {
+		t.Fatalf("wrong password accepted:\n%s", out)
+	}
+}
+
+// pemBody is the first base64 line of b as PEM writes it.
+func pemBody(b []byte) string {
+	return strings.Split(string(pem.EncodeToMemory(&pem.Block{Type: "X", Bytes: b})), "\n")[1]
 }
